@@ -1,3 +1,50 @@
 # Devora
 
-Develop anywhere.
+**Develop anywhere.** Devora is a private, mobile-first cloud IDE under development. Studio uses the same CodeMirror editor and workspace services on mobile web and in the Expo shell. This repository contains a working local development stack. Public multi-tenant use is blocked by the [release gates](SECURITY.md).
+
+## Local Studio
+
+Use Linux or macOS, Node 24 and pnpm 11.25.0. From the repository root:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+Visit **http://localhost:3000**. Choose **Continue locally**, create an HTML / CSS / JS workspace, edit `index.html`, save, then choose **Preview → Open preview**. Try the project search and suspend and resume from the workspace menu. The API listens on 127.0.0.1:4100 and local previews on 127.0.0.1:4200. Keep all three local. Never tunnel development login or attach an untrusted repository.
+
+This development command opts into disposable accounts, a deterministic offline Intelligence fixture and local previews. The default storage runtime persists text files in embedded PostgreSQL at `.devora/db`, up to 16 MiB and 2,000 entries per workspace. Each local login creates a fresh account. Signing out or losing the session loses access to it. Do not use real credentials, private code or sensitive data for practice. Changes to saved files persist across suspension. Processes and RAM do not.
+
+- Environment settings are documented in [.env.example](.env.example). Keep local overrides out of version control. Use `pnpm db:migrate` to apply or verify checksummed migrations. The API also migrates on startup.
+- For PostgreSQL 17, set a random `POSTGRES_PASSWORD` in your shell, run `docker compose -f infrastructure/compose/compose.yaml up -d --wait`, then set `DATABASE_URL` to the loopback database as shown in the example. Use a separate disposable database for tests.
+- For a Linux PTY, Git and application servers, follow [Compute](services/compute/README.md) with a dedicated Docker daemon, Go 1.26, Make and trusted fixtures. No shell runs on the API host. A Docker container alone cannot isolate mutually hostile tenants.
+- See [mobile](apps/mobile/README.md), [GitHub App](services/github/README.md) and [Intelligence](services/intelligence/README.md) for configuration and limitations. No provider account or GPU is needed for the default workflow.
+
+## Verification
+
+```sh
+pnpm format:check
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+pnpm exec playwright install chromium
+pnpm e2e
+node scripts/secrets.mjs
+pnpm audit --audit-level high
+(cd services/compute && make test)
+```
+
+Run browser tests with the development ports free. Use `TEST_DATABASE_URL` only with a disposable PostgreSQL instance. For measurements and limits, see the [capacity report](docs/testing/capacity.md). An Expo export verifies bundling only. A successful Docker test does not demonstrate production isolation.
+
+## Engineering map
+
+| Path                                       | Responsibility                                                                               |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `apps/web`, `apps/mobile`, `packages`      | Studio, native shell, shared UI and design tokens                                            |
+| `apps/api`, `database/migrations`          | Authentication, lifecycle, scheduling, file storage, private previews and audited operations |
+| `services/compute`                         | Go node, Docker adapter and in-workspace helper                                              |
+| `services/github`, `services/intelligence` | Repository permissions, provider and agent boundaries                                        |
+| `tests`, `scripts`, `infrastructure`       | Integration tests, local checks and development services                                     |
+
+Read [AGENTS](AGENTS.md), [progress](PROGRESS.md), [roadmap](ROADMAP.md), [architecture](ARCHITECTURE.md), [design](DESIGN.md) and [security](SECURITY.md) before changing the project. No production deployment, distribution or license grant is included.
