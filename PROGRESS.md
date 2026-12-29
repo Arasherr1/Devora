@@ -29,3 +29,7 @@ GitHub reported PR 4 already merged on resumption. Its final CI run 52560240212 
 ### Phases 2, 3, 6 and 11
 
 Migration 003 rotates per-run grants. Queue admission now accounts for persistent logical storage and rejects impossible profiles and mismatched request replays. Account shows owner-scoped usage. Admin monitoring exposes storage reservations and latency buckets. Fixed offset propagation for context browsing. Real local PostgreSQL 17 passed both migration passes and all six Core scenarios twice, including revoked previews after resume, cross-user denial, idle suspension, directory pagination and storage reservation. The concurrent embedded suite exceeded its startup timeout under CPU contention. Rechecking sequentially. No claim of physical Docker quota enforcement.
+
+### Phase 13 · PostgreSQL recovery drill
+
+At ae1c4d8, admission and metering reached the development branch. Added scripts/backup.sh, scripts/restore.sh and scripts/backup-drill.sh plus docs/operations/recovery.md. A local PostgreSQL 17.12 Compose run took about 23 seconds. Fresh isolated restore preserved owner and file revisions, Unicode file content and suspension. It drained the scheduler, removed sessions, rejected truncated data and an unexpected signer, and cleaned up the drill databases. Verified the migration ledger separately. Docker volume recovery, real key custody and off-host durability remain release gates.

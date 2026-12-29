@@ -54,3 +54,5 @@ Run browser tests with the development ports free. Use `TEST_DATABASE_URL` only 
 | `tests`, `scripts`, `infrastructure`       | Integration tests, local checks and development services                                     |
 
 Read [AGENTS](AGENTS.md), [progress](PROGRESS.md), [roadmap](ROADMAP.md), [architecture](ARCHITECTURE.md), [design](DESIGN.md) and [security](SECURITY.md) before changing the project. No production deployment, distribution or license grant is included.
+
+See [recovery](docs/operations/recovery.md) for signed encrypted PostgreSQL backups and a disposable restore drill. See [monitoring](docs/operations/monitoring.md) for usage, metric scope and incident handling.
