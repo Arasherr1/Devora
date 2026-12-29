@@ -33,7 +33,12 @@ export async function active(db: Database, id: string, user: string) {
     )
   ).rows[0]
 }
-export function auth(app: FastifyInstance, db: Database, cfg: Config) {
+export function auth(
+  app: FastifyInstance,
+  db: Database,
+  cfg: Config,
+  link?: (userId: string, token: string, githubId: string) => Promise<number>,
+) {
   const prefix = '/api/v1'
   const secure = cfg.STUDIO_ORIGIN.startsWith('https:')
   const key = secure ? '__Host-devora' : 'devora'
@@ -41,9 +46,11 @@ export function auth(app: FastifyInstance, db: Database, cfg: Config) {
   const github = !!cfg.GITHUB_CLIENT_ID
   const info = {
     local: cfg.ENABLE_LOCAL_AUTH,
+    githubApp: !!link,
     github,
     runtime: cfg.RUNTIME,
     preview: cfg.ENABLE_PREVIEW,
+    lsp: cfg.ENABLE_LSP && cfg.RUNTIME === 'docker',
   }
   const csrf = (req: FastifyRequest) => digest('csrf:' + req.cookies[key])
   function describe(req: FastifyRequest) {
@@ -58,6 +65,7 @@ export function auth(app: FastifyInstance, db: Database, cfg: Config) {
       .header('referrer-policy', 'no-referrer')
       .header('x-request-id', req.id)
     const route = req.routeOptions.url
+    if (link && route === prefix + '/github/webhook' && req.method === 'POST') return
     const write = !['GET', 'HEAD'].includes(req.method)
     if (
       (write || req.headers.upgrade || req.headers.origin) &&
@@ -123,7 +131,7 @@ export function auth(app: FastifyInstance, db: Database, cfg: Config) {
         new URLSearchParams({
           client_id: cfg.GITHUB_CLIENT_ID!,
           redirect_uri: callback,
-          scope: 'read:user',
+          ...(link ? {} : { scope: 'read:user' }),
           state,
           code_challenge: digest(verifier),
           code_challenge_method: 'S256',
@@ -167,7 +175,7 @@ export function auth(app: FastifyInstance, db: Database, cfg: Config) {
     const { id, login } = z
       .object({ id: z.number().int().positive(), login: z.string().min(1).max(80) })
       .parse(await account.json())
-    await db.transaction(async (q) => {
+    const userId = await db.transaction(async (q) => {
       const identity = (
         await q.query<{ id: string; suspended: boolean }>(
           "SELECT u.id,u.suspended FROM identities i JOIN users u ON i.user_id=u.id WHERE provider='github' AND subject=$1",
@@ -182,7 +190,16 @@ export function auth(app: FastifyInstance, db: Database, cfg: Config) {
       if (!identity)
         await q.query("INSERT INTO identities VALUES ('github',$1,$2)", [String(id), user.id])
       await issue(req, reply, user.id, q)
+      return user.id
     })
+    if (link) {
+      try {
+        await link(userId, credentials.data.access_token, String(id))
+      } catch {
+        await db.query('DELETE FROM github_repository_grants WHERE user_id=$1', [userId])
+        await audit(db, userId, 'github.link_failed')
+      }
+    }
     return reply.redirect(cfg.STUDIO_ORIGIN)
   })
   app.patch(prefix + '/session', async (req) => {

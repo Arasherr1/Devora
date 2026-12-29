@@ -228,6 +228,19 @@ export function runtime(db: Database, cfg: Config) {
       return { ok: true }
     })
   }
-  return { read, list, write, edit, files, compute, docker }
+  async function importArchive(id: string, body: Uint8Array) {
+    if (!docker || !body.length || body.length > 8 * 1024 * 1024)
+      throw new Fault(400, 'Invalid archive')
+    const r = await fetch(computeUrl + z.uuid().parse(id) + '/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/gzip', Authorization: 'Bearer ' + cfg.COMPUTE_TOKEN },
+      body: new Uint8Array(body),
+      signal: AbortSignal.timeout(60000),
+      redirect: 'error',
+    })
+    if (!r.ok) throw new Fault(422, 'Workspace rejected archive')
+    await r.json()
+  }
+  return { read, list, write, edit, files, compute, docker, importArchive }
 }
 export type Runtime = ReturnType<typeof runtime>

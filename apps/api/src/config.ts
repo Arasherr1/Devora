@@ -14,11 +14,22 @@ const schema = z.object({
   ENABLE_LOCAL_AUTH: flag,
   ENABLE_MOCK_AI: flag,
   ENABLE_PREVIEW: flag,
+  ENABLE_LSP: flag,
   LOCAL_PREVIEW_PORT: z.coerce.number().int().min(1024).max(65535).default(4200),
   RUNTIME: z.enum(['storage', 'docker']).default('storage'),
   COMPUTE_TOKEN: z.string().min(32).optional(),
   GITHUB_CLIENT_ID: z.string().min(1).optional(),
   GITHUB_CLIENT_SECRET: z.string().min(16).optional(),
+  GITHUB_APP_ID: z
+    .string()
+    .regex(/^[1-9][0-9]*$/)
+    .optional(),
+  GITHUB_APP_SLUG: z
+    .string()
+    .regex(/^[a-z0-9-]+$/)
+    .optional(),
+  GITHUB_PRIVATE_KEY_FILE: z.string().min(1).optional(),
+  GITHUB_WEBHOOK_SECRET: z.string().min(32).optional(),
   CAPACITY_CORES: z.coerce.number().int().min(1).max(512).default(4),
   CAPACITY_MB: z.coerce.number().int().min(512).max(1048576).default(8192),
   IDLE_MINUTES: z.coerce.number().int().min(1).max(1440).default(30),
@@ -38,6 +49,14 @@ export function config(env: NodeJS.ProcessEnv) {
     throw new Error('Incomplete OAuth configuration')
   if (cfg.RUNTIME === 'docker' && !cfg.COMPUTE_TOKEN)
     throw new Error('Docker requires compute credentials')
+  const bundle = [
+    cfg.GITHUB_APP_ID,
+    cfg.GITHUB_APP_SLUG,
+    cfg.GITHUB_PRIVATE_KEY_FILE,
+    cfg.GITHUB_WEBHOOK_SECRET,
+  ]
+  if (bundle.some(Boolean) && (!bundle.every(Boolean) || !cfg.GITHUB_CLIENT_ID))
+    throw new Error('Incomplete GitHub App configuration')
   return cfg
 }
 export type Config = ReturnType<typeof config>

@@ -1,6 +1,6 @@
 # Devora mobile
 
-The Expo SDK 56 app hosts the same Studio editor, terminal, account and workspace flows as the web client. Native code owns the safe area, keyboard resizing, loading and retry screens, Android back handling and optional haptics. Studio owns drafts, the coding keyboard and reconnect behavior. A working Studio and Core are required.
+The Expo SDK 58 app hosts the same Studio editor, terminal, account and workspace flows as the web client. Native code owns the safe area, keyboard resizing, loading and retry screens, Android back handling and optional haptics. Studio owns drafts, the coding keyboard and reconnect behavior. A working Studio and Core are required.
 
 ## Development
 

@@ -22,7 +22,7 @@ function bridge(socket: WebSocket, target: string, cfg: Config, check: () => Pro
   const backend = new WebSocket(target, {
     headers: { Authorization: 'Bearer ' + cfg.COMPUTE_TOKEN },
     handshakeTimeout: 15000,
-    maxPayload: 262144,
+    maxPayload: target.includes('/lsp?') ? 1048576 : 262144,
     perMessageDeflate: false,
   })
   const close = () => {
@@ -40,7 +40,12 @@ function bridge(socket: WebSocket, target: string, cfg: Config, check: () => Pro
     5000,
   )
   const send = (to: WebSocket, data: Buffer, binary: boolean) => {
-    if (to.readyState !== WebSocket.OPEN || to.bufferedAmount > 524288) return close()
+    if (
+      (data.byteLength > 65536 && to === backend && !target.includes('/lsp?')) ||
+      to.readyState !== WebSocket.OPEN ||
+      to.bufferedAmount > 524288
+    )
+      return close()
     to.send(data, { binary })
   }
   socket.pause()
@@ -82,6 +87,27 @@ export function interactive(
       const { id } = params.parse(req.params)
       const { session } = z.object({ session: z.uuid() }).parse(req.query)
       bridge(socket, computeUrl + id + '/terminal?session=' + session, cfg, () =>
+        valid({ id, session: req.actor.session, user: req.actor.id, expires: Infinity, port: 0 }),
+      )
+    },
+  )
+  const lsp = z.object({ language: z.enum(['typescript', 'javascript']) }).strict()
+  app.get(
+    base + '/lsp',
+    {
+      websocket: true,
+      preValidation: async (req) => {
+        if (!rt.docker || !cfg.ENABLE_LSP) throw new Fault(503, 'Language service is disabled')
+        const { id } = params.parse(req.params)
+        lsp.parse(req.query)
+        await manager.owned(req.actor.id, id)
+        await audit(db, req.actor.id, 'language.attached', id)
+      },
+    },
+    (socket, req) => {
+      const { id } = params.parse(req.params)
+      const { language } = lsp.parse(req.query)
+      bridge(socket, computeUrl + id + '/lsp?language=' + language, cfg, () =>
         valid({ id, session: req.actor.session, user: req.actor.id, expires: Infinity, port: 0 }),
       )
     },

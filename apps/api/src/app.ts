@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises'
+import { operations } from './admin.ts'
 import Fastify, { type FastifyRequest } from 'fastify'
 import cookie from '@fastify/cookie'
 import limiter from '@fastify/rate-limit'
@@ -5,7 +7,7 @@ import ws from '@fastify/websocket'
 import swagger from '@fastify/swagger'
 import { z } from 'zod'
 import { registerIntelligence } from '@devora/intelligence'
-import { auth, audit } from './auth.ts'
+import { auth, audit, active } from './auth.ts'
 import { cloud } from './cloud.ts'
 import { Fault, type Config } from './config.ts'
 import type { Database } from './db.ts'
@@ -33,7 +35,9 @@ export async function build(cfg: Config, db: Database) {
   })
   await app.register(cookie)
   await app.register(limiter, { max: 600, timeWindow: '1 minute' })
-  await app.register(ws, { options: { maxPayload: 65536, perMessageDeflate: false } })
+  await app.register(ws, {
+    options: { maxPayload: cfg.ENABLE_LSP ? 1048576 : 65536, perMessageDeflate: false },
+  })
   await app.register(swagger, {
     openapi: {
       info: { title: 'Devora Core', version: '1.0.0' },
@@ -73,9 +77,20 @@ export async function build(cfg: Config, db: Database) {
       requestId: req.id,
     })
   })
-  auth(app, db, cfg)
+  const github = cfg.GITHUB_APP_ID
+    ? (await import('@devora/github')).createGitHub({
+        appId: cfg.GITHUB_APP_ID,
+        appSlug: cfg.GITHUB_APP_SLUG!,
+        privateKey: await readFile(cfg.GITHUB_PRIVATE_KEY_FILE!, 'utf8'),
+        webhookSecret: cfg.GITHUB_WEBHOOK_SECRET!,
+        db,
+      })
+    : undefined
+  auth(app, db, cfg, github?.link)
+  github?.register(app, (req) => req.actor.id)
   const rt = runtime(db, cfg),
-    manager = cloud(db, cfg, rt)
+    manager = cloud(db, cfg, rt, github?.archive)
+  operations(app, db, cfg, manager, rt)
   const owned = async (req: FastifyRequest) => manager.owned(req.actor.id, idOf(req))
   const schedule = () =>
     void manager.schedule().catch(() => app.log.error('Scheduler cycle failed'))
@@ -213,6 +228,8 @@ export async function build(cfg: Config, db: Database) {
     write: rt.write,
     list: rt.list,
     authorize: async (req, id) => {
+      if (!(await active(db, req.actor.session, req.actor.id)))
+        throw new Fault(401, 'Session ended')
       await manager.owned(req.actor.id, id)
       return req.actor.id
     },

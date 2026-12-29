@@ -78,7 +78,7 @@ async function vibrate(kind: Feedback) {
 }
 
 function Studio({ origin }: { origin: string }) {
-  const ref = useRef<WebView>(null)
+  const ref = useRef<WebView<object>>(null)
   const canGoBack = useRef(false)
   const lastHaptic = useRef(0)
   const [frame, setFrame] = useState<Frame>('loading')
@@ -135,7 +135,7 @@ function Studio({ origin }: { origin: string }) {
         </View>
       )}
       {(frame === 'loading' || frame === 'ready') && (
-        <WebView
+        <WebView<object>
           key={attempt}
           ref={ref}
           source={{ uri: origin + '/' }}

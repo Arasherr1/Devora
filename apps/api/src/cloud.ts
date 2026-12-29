@@ -10,12 +10,18 @@ type Workspace = Creation & {
   reserved: boolean
   initialized: boolean
   user_id: string
+  repo_id: string | null
 }
 const fields =
   'id,name,state,profile,template,repository,error,created_at AS "createdAt",updated_at AS "updatedAt"'
 const lock = async (q: Query) =>
   (await q.query<{ draining: boolean }>('SELECT draining FROM settings FOR UPDATE')).rows[0]
-export function cloud(db: Database, cfg: Config, rt: Runtime) {
+export function cloud(
+  db: Database,
+  cfg: Config,
+  rt: Runtime,
+  archive?: (userId: string, repoId: string, branch: string) => Promise<Uint8Array>,
+) {
   const mode = cfg.RUNTIME
   async function owned(user: string, id: string, running = true) {
     const row = (
@@ -34,7 +40,10 @@ export function cloud(db: Database, cfg: Config, rt: Runtime) {
     return row
   }
   async function create(user: string, input: Creation, key?: string) {
-    if (input.repository && !rt.docker) throw new Fault(409, 'Import requires compute')
+    if (input.repoId && (!archive || !input.branch || input.repository))
+      throw new Fault(400, 'Invalid or disabled snapshot import')
+    if ((input.repository || input.repoId) && !rt.docker)
+      throw new Fault(409, 'Import requires compute')
     return db.transaction(async (q) => {
       const settings = await lock(q)
       if (key) {
@@ -58,9 +67,19 @@ export function cloud(db: Database, cfg: Config, rt: Runtime) {
       const { name, profile, template, repository, branch } = input
       const row = (
         await q.query<Workspace>(
-          `INSERT INTO workspaces(user_id,name,profile,template,repository,branch,runtime,state,request_key)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,'queued',$8) RETURNING ` + fields,
-          [user, name, profile, template, repository ?? null, branch ?? null, mode, key ?? null],
+          `INSERT INTO workspaces(user_id,name,profile,template,repository,branch,runtime,state,request_key,repo_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'queued',$8,$9) RETURNING ` + fields,
+          [
+            user,
+            name,
+            profile,
+            template,
+            repository ?? null,
+            branch ?? null,
+            mode,
+            key ?? null,
+            input.repoId ?? null,
+          ],
         )
       ).rows[0]
       await audit(q, user, 'workspace.created', row.id)
@@ -103,10 +122,10 @@ export function cloud(db: Database, cfg: Config, rt: Runtime) {
     try {
       const current = await rt.compute<{ running: boolean }>(id, '')
       if (current.running) await rt.compute(id, '/stop', 'POST')
-      if (deleting) await rt.compute(id, '', 'DELETE')
     } catch (e) {
       if (!(e instanceof Fault && e.statusCode === 404)) throw e
     }
+    if (deleting) await rt.compute(id, '', 'DELETE')
   }
   async function failed(id: string, message: string) {
     await db.query("UPDATE workspaces SET state='failed',error=$2,updated_at=now() WHERE id=$1", [
@@ -121,7 +140,11 @@ export function cloud(db: Database, cfg: Config, rt: Runtime) {
         else await rt.compute(w.id, '', 'POST', { profile: w.profile })
       }
       if (!w.initialized) {
-        if (w.repository) {
+        if (w.repo_id) {
+          if (!archive || !w.branch) throw new Fault(503, 'Repository authorization unavailable')
+          const body = await archive(w.user_id, w.repo_id, w.branch)
+          await rt.importArchive(w.id, body)
+        } else if (w.repository) {
           await rt.compute(w.id, '/git', 'POST', {
             action: 'clone',
             repository: w.repository,
@@ -145,7 +168,7 @@ export function cloud(db: Database, cfg: Config, rt: Runtime) {
         await release(
           w.id,
           'failed',
-          w.repository
+          w.repository || w.repo_id
             ? 'Import failed. Verify repository and network access.'
             : 'Workspace startup failed. Check compute availability.',
         )
@@ -168,7 +191,14 @@ export function cloud(db: Database, cfg: Config, rt: Runtime) {
       })
     return work
   }
-  async function operate(user: string, id: string, action: string, name?: string, idle = false) {
+  async function operate(
+    user: string,
+    id: string,
+    action: string,
+    name?: string,
+    idle = false,
+    actor = user,
+  ) {
     const target =
       action === 'delete' ? 'deleting' : action === 'suspend' ? 'suspending' : 'stopping'
     const change = await db.transaction(async (q) => {
@@ -200,7 +230,7 @@ export function cloud(db: Database, cfg: Config, rt: Runtime) {
         id,
         starting ? 'queued' : target,
       ])
-      await audit(q, user, 'workspace.' + action, id)
+      await audit(q, actor, 'workspace.' + action, id)
       return !starting
     })
     if (change) {

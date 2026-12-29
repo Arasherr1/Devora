@@ -5,3 +5,4 @@ coverage
 .expo
 playwright-report
 test-results
+services/compute/lsp/package-lock.json

@@ -6,3 +6,7 @@ allowBuilds:
   esbuild: true
   '@parcel/watcher': true
 autoInstallPeers: true
+# Expo fingerprint uses the public minimatch API. Keep it on the patched line.
+overrides:
+  '@expo/fingerprint>minimatch': 11.0.28
+  'minimatch@11.0.28>@isaacs/nonrecursive-glob-match': 1.1.13

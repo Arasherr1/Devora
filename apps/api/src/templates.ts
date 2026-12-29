@@ -24,6 +24,10 @@ export const createSchema = z
       .regex(/^https:\/\/github\.com\/[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/)
       .optional(),
     branch: branch.optional(),
+    repoId: z
+      .string()
+      .regex(/^[1-9][0-9]{0,18}$/)
+      .optional(),
   })
   .strict()
 export type Creation = z.infer<typeof createSchema>

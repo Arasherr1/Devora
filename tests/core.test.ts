@@ -97,7 +97,7 @@ test('anonymous, forged session, missing CSRF, wrong origin and revoked sessions
   expect((await call('/workspaces')).statusCode).toBe(401)
 })
 test('versioned API, idempotent create, tenant isolation including preview and agent, stale revisions', async () => {
-  const { call, cookie } = await account()
+  const { call, cookie, id: owner } = await account()
   const other = await account()
   expect((await call('/openapi.json')).json().paths['/api/v1/workspaces'].post).toBeTruthy()
   const create = () =>
@@ -184,7 +184,7 @@ test('versioned API, idempotent create, tenant isolation including preview and a
   expect((await fetch(preview)).status).toBe(404)
   await other.call('/account', 'DELETE', { confirm: 'DELETE' })
   expect((await other.call('/workspaces')).statusCode).toBe(401)
-  await core.manager.operate(accounts[1], id, 'delete', 'My site')
+  await core.manager.operate(owner, id, 'delete', 'My site')
 })
 test('transactional directory operations and idle suspension retain files', async () => {
   const { call, id } = await account()
@@ -225,4 +225,40 @@ test('capacity, fair scheduling, cancelled requests, and restart reconciliation'
   await core.manager.recover()
   expect((await core.manager.owned(a.id, first, false)).reserved).toBe(false)
   expect((await core.manager.owned(a.id, second, false)).state).toBe('stopped')
+})
+
+test('admin scope cannot be self-granted, content is withheld and controls are audited', async () => {
+  const admin = await account()
+  const guest = await account()
+  expect((await guest.call('/admin')).statusCode).toBe(403)
+  expect((await guest.call('/admin/metrics')).statusCode).toBe(403)
+  expect((await guest.call('/admin', 'PATCH', { draining: true })).statusCode).toBe(403)
+  await db.query("UPDATE users SET role='admin' WHERE id=$1", [admin.id])
+  const row = await core.manager.create(guest.id, {
+    name: 'Ops',
+    profile: 'small',
+    template: 'node',
+  })
+  await core.manager.schedule()
+  expect(
+    (await admin.call('/admin')).json().workspaces.some((w: { id: string }) => w.id === row.id),
+  ).toBe(true)
+  expect((await admin.call('/workspaces/' + row.id + '/files')).statusCode).toBe(404)
+  expect((await admin.call('/admin/metrics')).body).toContain('devora_queue_depth')
+  expect((await admin.call('/admin', 'PATCH', { draining: true })).statusCode).toBe(200)
+  expect((await guest.call('/workspaces', 'POST', { name: 'Rejected' })).statusCode).toBe(503)
+  await admin.call('/admin', 'PATCH', { draining: false })
+  expect(
+    (await admin.call('/admin/workspaces/' + row.id + '/stop', 'POST', { confirm: 'bad' }))
+      .statusCode,
+  ).toBe(400)
+  expect(
+    (await admin.call('/admin/workspaces/' + row.id + '/stop', 'POST', { confirm: 'STOP' }))
+      .statusCode,
+  ).toBe(200)
+  expect(
+    (await admin.call('/admin/users/' + guest.id, 'PATCH', { suspended: true })).statusCode,
+  ).toBe(200)
+  expect((await guest.call('/session')).json().user).toBeNull()
+  expect((await admin.call('/admin')).body).toContain('admin.suspend')
 })
