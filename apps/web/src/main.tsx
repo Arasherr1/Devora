@@ -811,7 +811,7 @@ function Account({
         disabled={busy}
         onClick={() =>
           run(async () => {
-            if (auth.local && !confirm(t.signoutNote)) return
+            if (auth.local && !confirm(auth.demo ? t.demoSignOut : t.signoutNote)) return
             await api('/logout', { csrf: auth.csrf, method: 'POST' })
             clearData(auth.user.id)
             navigate(home)
@@ -822,9 +822,11 @@ function Account({
         <LogOut />
         {t.logout}
       </button>
-      <a className="secondary" href={base + '/account/export'} download="devora.json">
-        {t.exportAccount}
-      </a>
+      {!auth.demo && (
+        <a className="secondary" href={base + '/account/export'} download="devora.json">
+          {t.exportAccount}
+        </a>
+      )}
       <button className="danger" onClick={() => setDeleting(true)}>
         {t.deleteAccount}
       </button>
