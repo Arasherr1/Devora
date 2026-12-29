@@ -2,6 +2,12 @@
 
 **Develop anywhere.** Devora is a private, mobile-first cloud IDE under development. Studio uses the same CodeMirror editor and workspace services on mobile web and in the Expo shell. This repository contains a working local development stack. Public multi-tenant use is blocked by the [release gates](SECURITY.md).
 
+## Try the sample projects
+
+After installing dependencies, run `pnpm demo` and open **http://127.0.0.1:7860**. The build writes a local static Space folder to `.devora/space`. No upload, sign-in or external connection is needed to use the built example. Try Orbit Notes, Color Tools and Weather Log. This mode simulates workspace state in the browser. Anyone using that browser profile can see the data. Sign out to clear the samples. Use the full Studio below for server-side features.
+
+To verify the static bundle separately, run `pnpm build:demo` followed by `pnpm test:demo` with port 7860 free. The build and the older private preview entrypoint leave tracked source files untouched.
+
 ## Local Studio
 
 Use Linux or macOS, Node 24 and pnpm 11.25.0. From the repository root:

@@ -1,6 +1,8 @@
 import { t } from './i18n'
 export type Theme = 'dark' | 'light'
 export type Session = {
+  demo?: boolean
+  lsp?: boolean
   githubApp?: boolean
   preview: boolean
   local: boolean
@@ -39,6 +41,10 @@ export async function api<T>(
   route: string,
   options: { body?: unknown; method?: string; csrf?: string; signal?: AbortSignal } = {},
 ): Promise<T> {
+  if (import.meta.env.MODE === 'local-demo' || import.meta.env.MODE === 'private-preview') {
+    const { previewRequest } = await import('./cloudPreview')
+    return previewRequest<T>(route, options)
+  }
   const { body, csrf, method, signal } = options
   const response = await fetch(base + route, {
     method: method ?? (body === undefined ? 'GET' : 'POST'),

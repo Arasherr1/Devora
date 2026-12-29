@@ -1,4 +1,10 @@
+const demo = import.meta.env.MODE === 'local-demo' || import.meta.env.MODE === 'private-preview'
 export const en = {
+  demoAI: 'Intelligence needs the Devora server. This browser demo keeps files on your device.',
+  demoSignOut: 'Signing out removes all demo workspaces and drafts from this browser. Continue?',
+  lspLost: 'Language service disconnected. Reopen this file to reconnect.',
+  lspLarge: 'Language service paused. This document exceeds 128 KiB.',
+
   loadMore: 'Load more',
   exportAccount: 'Export account data',
   deleteAccount: 'Delete account',
@@ -61,11 +67,15 @@ export const en = {
   slogan: 'Develop anywhere.',
   develop: 'Develop',
   anywhere: 'anywhere.',
-  description: 'Open a workspace, edit your code and preview changes from your phone or desktop.',
-  local: 'Local development',
+  description: demo
+    ? 'Explore three sample projects, edit files and try the mobile coding keyboard.'
+    : 'Open a workspace, edit your code and preview changes from your phone or desktop.',
+  local: demo ? 'Local demo' : 'Local development',
   github: 'Sign in with GitHub',
-  enter: 'Continue locally',
-  localNote: 'Creates a new account for this browser session.',
+  enter: demo ? 'Open sample projects' : 'Continue locally',
+  localNote: demo
+    ? 'Sample files stay in this browser. Sign out to reset them.'
+    : 'Creates a new account for this browser session.',
   unavailable: 'Sign-in is unavailable. Ask your administrator to configure authentication.',
   loading: 'Loading…',
   retry: 'Try again',
@@ -102,10 +112,11 @@ export const en = {
     fastapi: 'FastAPI',
   },
   profiles: { small: 'Small', standard: 'Standard', large: 'Large' },
-  storage: 'File storage only',
+  storage: demo ? 'Browser demo' : 'File storage only',
   docker: 'Docker development',
-  storageNote:
-    'This local runtime supports files and static previews. Git and terminal require a compute node.',
+  storageNote: demo
+    ? 'Changes stay in this browser. Runtime previews, Git, terminal and Intelligence need the full server.'
+    : 'This local runtime supports files and static previews. Git and terminal require a compute node.',
   welcome: 'Start building',
   welcomeText: 'Choose a starting point for your first workspace.',
   quick: 'Quick start',
