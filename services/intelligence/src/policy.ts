@@ -19,6 +19,7 @@ const secret =
 export function safePath(path: string): boolean {
   return (
     path.length <= 384 &&
+    path.split('/').length <= 10 &&
     !secret.test(path) &&
     path
       .split('/')
@@ -28,6 +29,13 @@ export function safePath(path: string): boolean {
           !part.endsWith(' '),
       ) &&
     !forbidden.test(path)
+  )
+}
+
+export function sourcePath(path: string) {
+  return (
+    safePath(path) &&
+    /\.(?:[cm]?[jt]sx?|go|py|rs|html|css|json|md|txt|java|rb|cpp|c|h|swift|kt)$/i.test(path)
   )
 }
 
@@ -50,14 +58,8 @@ export const requestSchema = z
       .min(1)
       .max(limits.prompt)
       .refine((s) => permitted(s, limits.prompt)),
-    file: z
-      .string()
-      .max(384)
-      .refine(
-        (s) =>
-          safePath(s) &&
-          /\.(?:[cm]?[jt]sx?|go|py|rs|html|css|json|md|txt|java|rb|cpp|c|h|swift|kt)$/i.test(s),
-      ),
+    file: z.string().max(384).refine(sourcePath),
+    offlineOnly: z.literal(true).optional(),
   })
   .strict()
   .partial({ file: true })

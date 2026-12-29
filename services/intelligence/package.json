@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "diff": "10.0.1",
+    "ignore": "7.0.18",
     "zod": "^4.0.0"
   },
   "peerDependencies": {

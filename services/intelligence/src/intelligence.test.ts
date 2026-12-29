@@ -32,6 +32,15 @@ const db = new PGlite()
 let app: FastifyInstance
 let snapshot = { path: file, content: original, revision: 'rev-1' }
 const read = vi.fn(async () => snapshot)
+const rules = new Map<string, string>()
+let access = true
+const readWorkspace = async (_workspace: string, path: string) => {
+  if (path.endsWith('ignore')) {
+    if (!rules.has(path)) throw Object.assign(new Error('Missing'), { statusCode: 404 })
+    return { path, content: rules.get(path)!, revision: 'ignore-test' }
+  }
+  return read()
+}
 const write = vi.fn(async (_id: string, path: string, content: string, revision: string | null) => {
   if (snapshot.revision !== revision) throw new Error('Conflict')
   snapshot = { path, content, revision: randomUUID() }
@@ -42,18 +51,23 @@ function setup(provider?: Provider) {
   const server = Fastify()
   registerIntelligence(server, {
     db,
-    read,
+    read: readWorkspace,
     write,
     authorize: async (req, w) => {
-      if (w !== workspace) throw Object.assign(new Error('Forbidden'), { statusCode: 403 })
+      if (!access || w !== workspace)
+        throw Object.assign(new Error('Forbidden'), { statusCode: 403 })
       return req.headers['x-test-user'] === other ? other : owner
     },
-    list: async () => ({
-      entries: ['src', '.env', 'credentials.txt'].map((name) => ({
+    list: async (_workspace, folder, offset) => ({
+      entries: (folder
+        ? ['greeting.ts', 'local.json', 'tokens.txt', 'dist', '../wrong.ts']
+        : ['src', '.env', 'credentials.txt', 'app.js', 'logo.png']
+      ).map((name) => ({
         name,
-        path: name,
-        kind: 'file',
+        path: (folder ? folder + '/' : '') + name,
+        kind: name === 'src' || name === 'dist' ? 'directory' : 'file',
       })),
+      nextOffset: offset ? 0 : 100,
     }),
     ...(provider ? { providers: [provider] } : { enableMock: true }),
   })
@@ -62,6 +76,7 @@ function setup(provider?: Provider) {
 
 beforeAll(async () => {
   await db.exec(`CREATE TABLE users(id uuid primary key);CREATE TABLE workspaces(id uuid primary key);
+    CREATE TABLE audit(actor uuid,action text,target uuid);
     INSERT INTO users VALUES ('${owner}'),('${other}'); INSERT INTO workspaces VALUES ('${workspace}');`)
   const schema = await readFile(new URL('../schema.sql', import.meta.url), 'utf8')
   await db.exec(schema)
@@ -69,8 +84,10 @@ beforeAll(async () => {
   app = setup()
 })
 beforeEach(async () => {
-  await db.exec('TRUNCATE intelligence_tasks,intelligence_usage')
+  await db.exec('TRUNCATE intelligence_tasks,intelligence_usage,audit')
   snapshot = { path: file, content: original, revision: 'rev-1' }
+  rules.clear()
+  access = true
   read.mockClear()
   write.mockClear()
 })
@@ -144,6 +161,94 @@ describe('persisted intelligence HTTP workflows', () => {
     snapshot = { ...snapshot, content: 'concurrent', revision: 'rev-4' }
     expect((await action(next.id, 'restore')).json<Task>().state).toBe('failed')
     expect(snapshot.content).toBe('concurrent')
+  })
+
+  it('enforces nested ignore files before browsing, reading, and approving a saved patch', async () => {
+    rules.set('.gitignore', '*.js\nsrc/local.json')
+    rules.set('src/.devoraignore', '!local.json')
+    const root = (await app.inject({ url: base + '/context' })).json()
+    expect(root.entries.map((v: { name: string }) => v.name)).toEqual(['src'])
+    expect(root.nextOffset).toBe(100)
+    const children = (await app.inject({ url: base + '/context?path=src&offset=100' })).json()
+    expect(children.entries.map((v: { path: string }) => v.path)).toEqual([file])
+    expect(children.nextOffset).toBeNull()
+    expect((await app.inject({ url: base + '/context?path=../src' })).statusCode).toBe(400)
+    expect(
+      (await app.inject({ url: base.replace(workspace, foreign) + '/context' })).statusCode,
+    ).toBe(403)
+    expect(read).not.toHaveBeenCalled()
+    const pending = await waitForTask((await submit(edit)).id)
+    expect(pending.state).toBe('awaiting_approval')
+    rules.set('src/.devoraignore', 'greeting.ts')
+    expect((await action(pending.id, 'approve')).json<Task>().state).toBe('failed')
+    expect(write).not.toHaveBeenCalled()
+    read.mockClear()
+    expect((await waitForTask((await submit(chat)).id)).state).toBe('failed')
+    rules.set('.gitignore', 'src/')
+    expect((await app.inject({ url: base + '/context?path=src' })).statusCode).toBe(422)
+    rules.set('.gitignore', 'x'.repeat(33000))
+    expect((await app.inject({ url: base + '/context' })).statusCode).toBe(422)
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('pins offline requests and rechecks access after reading the selected file', async () => {
+    const provider: Provider = { model, complete: vi.fn(async () => ({ response: 'Fixture' })) }
+    const server = setup(provider)
+    try {
+      expect(
+        (
+          await server.inject({
+            method: 'POST',
+            url: base,
+            payload: { ...chat, offlineOnly: true },
+          })
+        ).statusCode,
+      ).toBe(503)
+      expect(read).not.toHaveBeenCalled()
+      read.mockImplementationOnce(async () => {
+        access = false
+        return snapshot
+      })
+      const task = await submit(chat, server)
+      await vi.waitFor(async () => {
+        const { rows } = await db.query('SELECT state FROM intelligence_tasks WHERE id=$1', [
+          task.id,
+        ])
+        expect(rows[0]).toEqual({ state: 'failed' })
+      })
+      expect(provider.complete).not.toHaveBeenCalled()
+      expect(write).not.toHaveBeenCalled()
+    } finally {
+      access = true
+      await server.close()
+    }
+  })
+
+  it('deletes a confirmed inactive task and its checkpoint without resetting usage or writing', async () => {
+    const pending = await waitForTask((await submit(edit)).id)
+    const forget = (user = owner, confirm = pending.id) =>
+      app.inject({
+        method: 'DELETE',
+        url: base + '/' + pending.id,
+        headers: { 'x-test-user': user },
+        payload: { confirm },
+      })
+    expect((await forget()).statusCode).toBe(409)
+    expect((await action(pending.id, 'approve')).json<Task>().canRestore).toBe(true)
+    expect((await forget(other)).statusCode).toBe(404)
+    expect((await forget(owner, randomUUID())).statusCode).toBe(400)
+    expect((await forget()).statusCode).toBe(204)
+    expect((await forget()).statusCode).toBe(404)
+    const overview = (await app.inject({ url: base })).json()
+    expect(overview.tasks).toEqual([])
+    expect(overview.budget.used).toBe(pending.units)
+    expect(write).toHaveBeenCalledTimes(1)
+    expect((await action(pending.id, 'restore')).statusCode).toBe(404)
+    expect((await db.query('SELECT action FROM audit WHERE actor=$1 AND target=$2 ORDER BY action',[owner,pending.id])).rows).toEqual([
+      {action:'intelligence.edit.approved'},
+      {action:'intelligence.edit.verified'},
+      {action:'intelligence.task.deleted'},
+    ])
   })
 
   it('detects read-back mismatch before claiming completion', async () => {

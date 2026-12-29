@@ -33,3 +33,7 @@ Migration 003 rotates per-run grants. Queue admission now accounts for persisten
 ### Phase 13 · PostgreSQL recovery drill
 
 At ae1c4d8, admission and metering reached the development branch. Added scripts/backup.sh, scripts/restore.sh and scripts/backup-drill.sh plus docs/operations/recovery.md. A local PostgreSQL 17.12 Compose run took about 23 seconds. Fresh isolated restore preserved owner and file revisions, Unicode file content and suspension. It drained the scheduler, removed sessions, rejected truncated data and an unexpected signer, and cleaned up the drill databases. Verified the migration ledger separately. Docker volume recovery, real key custody and off-host durability remain release gates.
+
+### Phases 7 and 8 · reviewed context
+
+After 2ab472e, added bounded context selection, nested additive .gitignore and .devoraignore exclusions, renewed authorization before reading or writing, and per-file review, rejection and checkpoint controls. The 375 × 810 Chromium scenario passed with two real stored files, a third excluded by policy, separate decisions, a verified restore and an axe review. Inference remains the explicitly enabled offline fixture. A batch is a list of independently authorized edits and has no atomic multi-file guarantee. There is no external model validation.

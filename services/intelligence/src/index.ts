@@ -4,6 +4,7 @@ import type { FastifyRequest, FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import type { NewTask, Overview, State } from './contract.ts'
 import { details, store, sweep, type Database, type Store } from './store.ts'
+import { browseContext, checkSource, type ContextReader } from './context.ts'
 import { mock, select, type Provider } from './providers.ts'
 import {
   checkProposal,
@@ -16,33 +17,49 @@ import {
 } from './policy.ts'
 export { selfHosted, type Provider } from './providers.ts'
 
-interface Dependencies {
+interface Dependencies extends ContextReader {
   db: Database
   authorize(req: FastifyRequest, workspaceId: string): Promise<string>
-  read(
-    workspaceId: string,
-    path: string,
-  ): Promise<{ path: string; content: string; revision: string }>
   write(
     workspaceId: string,
     path: string,
     content: string,
     revision: string | null,
   ): Promise<{ path: string; revision: string }>
-  list(
-    workspaceId: string,
-    path: string,
-  ): Promise<{ entries: { path: string; name: string; kind: 'file' | 'directory' }[] }>
   enableMock?: boolean
   providers?: Provider[]
 }
+
+// Recheck the live session, workspace status and actor at each tool boundary.
+function scoped(deps: Dependencies, req: FastifyRequest, workspace: string, user: string) {
+  async function check() {
+    if ((await deps.authorize(req, workspace)) !== user) throw new Error('Access changed')
+  }
+  return {
+    check,
+    async read(_id: string, path: string) {
+      await check()
+      return deps.read(workspace, path)
+    },
+    async list(_id: string, path: string, offset = 0) {
+      await check()
+      return deps.list(workspace, path, offset)
+    },
+    async write(path: string, content: string, expected: string, signal: AbortSignal) {
+      await check()
+      signal.throwIfAborted()
+      return deps.write(workspace, path, content, expected)
+    },
+  }
+}
+type Tools = ReturnType<typeof scoped>
 
 const taskRoute = z.object({ id: z.uuid(), task: z.uuid() })
 const workspaceRoute = taskRoute.omit({ task: true })
 const busy: State[] = ['queued', 'planning', 'executing', 'verifying']
 
 async function plan(
-  deps: Dependencies,
+  tools: Tools,
   store: Store,
   workspace: string,
   id: string,
@@ -51,15 +68,19 @@ async function plan(
   signal: AbortSignal,
 ) {
   if (!(await store.plan(id))) return
-  const file = request.file ? await deps.read(workspace, request.file) : undefined
+  if (request.file) await checkSource(tools, workspace, request.file, signal)
+  signal.throwIfAborted()
+  const file = request.file ? await tools.read(workspace, request.file) : undefined
   if (file && (!permitted(file.content, limits.input) || file.path !== request.file))
     throw new PolicyError('This file is sensitive, too large or unavailable for analysis.')
   const entries = file
     ? undefined
-    : (await deps.list(workspace, '')).entries
+    : (await browseContext(tools, workspace, '', 0, signal)).entries
         .map((e) => e.name)
         .filter((name) => safePath(name) && permitted(name, 100))
         .slice(0, 25)
+  signal.throwIfAborted()
+  await tools.check()
   signal.throwIfAborted()
   const generated = await provider.complete({ ...request, source: file?.content, entries }, signal)
   signal.throwIfAborted()
@@ -77,16 +98,12 @@ async function plan(
     Buffer.byteLength(file?.content ?? entries?.join('\n') ?? '') +
     Buffer.byteLength(JSON.stringify(generated))
   if (units > reserve) throw new PolicyError('Usage limit reached.')
+  await tools.check()
+  signal.throwIfAborted()
   await store.finish(id, response, units, checkpoint)
 }
 
-async function apply(
-  deps: Dependencies,
-  store: Store,
-  workspace: string,
-  id: string,
-  restore: boolean,
-) {
+async function apply(tools: Tools, store: Store, workspace: string, id: string, restore: boolean) {
   const row = await store.claim(id, restore)
   if (!row) return false
   const expected = restore ? row.revision_after : row.revision_before
@@ -95,9 +112,13 @@ async function apply(
   try {
     if (content === null || !path || !expected || !safePath(path))
       throw new Error('Checkpoint unavailable')
-    const saved = await deps.write(workspace, path, content, expected)
+    const deadline = AbortSignal.timeout(limits.timeout)
+    await checkSource(tools, workspace, path, deadline)
+    deadline.throwIfAborted()
+    const saved = await tools.write(path, content, expected, deadline)
+    if (saved.path !== path || !saved.revision) throw new Error('Mismatched save result')
     if (!(await store.verify(id))) throw new Error('Claim lost')
-    const verify = await deps.read(workspace, path)
+    const verify = await tools.read(workspace, path)
     if (verify.revision !== saved.revision || verify.content !== content || verify.path !== path)
       throw new Error('Read-back mismatch')
     await store.complete(id, verify.revision, restore)
@@ -144,6 +165,42 @@ export function registerIntelligence(app: FastifyInstance, deps: Dependencies) {
     return reply.header('cache-control', 'no-store').send(response)
   })
 
+  app.get(
+    base + '/context',
+    { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      const params = workspaceRoute.safeParse(req.params)
+      const query = z
+        .object({
+          path: z
+            .string()
+            .max(384)
+            .refine((path) => !path || safePath(path))
+            .default(''),
+          offset: z.coerce.number().int().min(0).max(100000).default(0),
+        })
+        .strict()
+        .safeParse(req.query)
+      if (!params.success || !query.success)
+        return reply.code(400).send({ error: 'Invalid context path' })
+      const { id } = params.data
+      const user = await deps.authorize(req, id)
+      try {
+        const page = await browseContext(
+          scoped(deps, req, id, user),
+          id,
+          query.data.path,
+          query.data.offset,
+          AbortSignal.timeout(limits.timeout),
+        )
+        return reply.header('cache-control', 'no-store').send(page)
+      } catch (error) {
+        if (error instanceof PolicyError) return reply.code(422).send({ error: error.message })
+        throw error
+      }
+    },
+  )
+
   app.post(base, { bodyLimit: 8192 }, async (req, reply) => {
     const params = workspaceRoute.safeParse(req.params)
     const payload = requestSchema.safeParse(req.body)
@@ -154,9 +211,9 @@ export function registerIntelligence(app: FastifyInstance, deps: Dependencies) {
     const { id } = params.data
     const user = await deps.authorize(req, id)
     const tasks = store(deps.db, user, id)
-    const request = payload.data
+    const { offlineOnly, ...request } = payload.data
     const provider = select(providers, request.mode, request.intent, request.prompt)
-    if (!provider)
+    if (!provider || (offlineOnly && provider.model.location !== 'mock'))
       return reply
         .code(503)
         .send({ error: 'This mode is unavailable. No fallback provider was used.' })
@@ -180,7 +237,7 @@ export function registerIntelligence(app: FastifyInstance, deps: Dependencies) {
       },
       { once: true },
     )
-    void plan(deps, tasks, id, taskId, request, provider, controller.signal)
+    void plan(scoped(deps, req, id, user), tasks, id, taskId, request, provider, controller.signal)
       .catch((error) =>
         tasks.fail(
           taskId,
@@ -194,7 +251,7 @@ export function registerIntelligence(app: FastifyInstance, deps: Dependencies) {
         clearTimeout(timeout)
         controllers.delete(taskId)
       })
-    return reply.code(202).send(details(task))
+    return reply.header('cache-control', 'no-store').code(202).send(details(task))
   })
 
   app.get(base + '/:task', async (req, reply) => {
@@ -205,6 +262,20 @@ export function registerIntelligence(app: FastifyInstance, deps: Dependencies) {
     const row = await store(deps.db, user, id).get(task)
     if (!row) return reply.code(404).send({ error: 'Task unavailable' })
     return reply.header('cache-control', 'no-store').send(details(row))
+  })
+
+  app.delete(base + '/:task', { bodyLimit: 256 }, async (req, reply) => {
+    const params = taskRoute.safeParse(req.params)
+    const body = z.object({ confirm: z.uuid() }).strict().safeParse(req.body)
+    if (!params.success || !body.success || params.data.task !== body.data.confirm)
+      return reply.code(400).send({ error: 'Confirm the selected task.' })
+    const { id, task } = params.data
+    const user = await deps.authorize(req, id)
+    const tasks = store(deps.db, user, id)
+    if (!(await tasks.get(task))) return reply.code(404).send({ error: 'Task unavailable' })
+    if (!(await tasks.forget(task)))
+      return reply.code(409).send({ error: 'Finish or cancel this task before deleting it.' })
+    return reply.code(204).send()
   })
 
   // NDJSON is resumable from the latest snapshot. Bound connection lifetime and emit only changes.
@@ -250,7 +321,9 @@ export function registerIntelligence(app: FastifyInstance, deps: Dependencies) {
         if (!(await tasks.cancel(task)))
           return reply.code(409).send({ error: 'This operation can no longer be stopped.' })
         controllers.get(task)?.abort()
-      } else if (!(await apply(deps, tasks, id, task, action === 'restore'))) {
+      } else if (
+        !(await apply(scoped(deps, req, id, user), tasks, id, task, action === 'restore'))
+      ) {
         return reply.code(409).send({ error: 'This task cannot perform that action.' })
       }
     } catch (error) {
@@ -259,6 +332,6 @@ export function registerIntelligence(app: FastifyInstance, deps: Dependencies) {
     }
     const row = await tasks.get(task)
     if (!row) return reply.code(404).send({ error: 'Task unavailable' })
-    return reply.send(details(row))
+    return reply.header('cache-control', 'no-store').send(details(row))
   })
 }

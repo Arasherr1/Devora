@@ -40,3 +40,7 @@ export interface Overview {
   modes: { mode: Mode; available: boolean }[]
   provider: 'mock' | 'self-hosted' | 'unavailable'
 }
+export interface ContextPage {
+  entries: { name: string; path: string; kind: 'file' | 'directory' }[]
+  nextOffset: number | null
+}

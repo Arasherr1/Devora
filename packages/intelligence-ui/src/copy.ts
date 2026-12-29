@@ -9,7 +9,22 @@ export const copy = {
   agent: 'Agent',
   context: 'Saved context',
   root: 'Project root',
-  choose: 'Open a source file in Editor before requesting an edit.',
+  choose: 'Choose a saved source file to review an edit.',
+  selectFiles: 'Choose files',
+  multiple:
+    'Select up to four files. Each uses one offline request with a separate result and approval.',
+  single: 'Select a saved file or clear the selection to list the project root.',
+  up: 'Up one level',
+  empty: 'No eligible files on this page.',
+  previous: 'Previous page',
+  next: 'Next page',
+  clear: 'Clear',
+  use: 'Use selection',
+  results: 'File reviews',
+  stopQueue: 'Stop remaining requests',
+  planned: 'Requests finished',
+  batchHint: 'Each file runs separately. Review and approve each patch on its own.',
+
   newTask: 'New task',
   history: 'Recent tasks · 24 h',
   edited: 'Saved file',
@@ -20,10 +35,10 @@ export const copy = {
   example: 'Replace "before" with "after"',
   explain: 'Inspect your workspace',
   inspect:
-    'The offline mock lists visible root entries or finds declarations and TODOs in one saved file.',
+    'The offline mock lists eligible root entries or finds declarations and TODOs in each saved file.',
   patch: 'Review a small change',
   replace:
-    'The offline mock supports one exact replacement. Use double quotes and match a unique passage.',
+    'The offline mock makes one exact replacement per file. Use double quotes and match a unique passage.',
   permission:
     'Only the selected saved file is in scope. Review the patch before any change is written.',
   privacy:
@@ -37,6 +52,10 @@ export const copy = {
   retry: 'Retry',
   stop: 'Stop',
   restore: 'Restore checkpoint',
+  forget: 'Delete task',
+  confirmForget:
+    'Delete this task and its undo checkpoint? Saved files and usage will stay unchanged.',
+  delete: 'Delete',
   confirm: 'Restore saved contents?',
   yes: 'Restore',
   no: 'Cancel',

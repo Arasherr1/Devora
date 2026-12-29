@@ -189,6 +189,19 @@ export function store(db: Database, user: string, workspace: string) {
         ],
       )
     },
+    async forget(id: string) {
+      // Keep daily metering independent of task retention. Never erase a live write claim.
+      const { rows } = await db.query(
+        `WITH removed AS (
+          DELETE FROM intelligence_tasks WHERE ${guard} AND ${active} AND slot IS NULL
+          AND state IN ('completed','restored','cancelled','failed') RETURNING user_id,id
+        )
+        INSERT INTO audit(actor,action,target)
+        SELECT user_id,'intelligence.task.deleted',id FROM removed RETURNING target`,
+        [...scope, id],
+      )
+      return rows.length === 1
+    },
     async cancel(id: string, message = 'Stopped. No file changes applied.') {
       return (
         (
@@ -212,13 +225,20 @@ export function store(db: Database, user: string, workspace: string) {
       // Claim atomically before the first write. Concurrent approvals cannot both succeed.
       const { rows } = await db.query(
         `
+        WITH claimed AS (
         UPDATE intelligence_tasks SET state='executing',activity=activity||$4::jsonb,updated_at=now(),
         slot=COALESCE((SELECT n FROM generate_series(1,10) AS n WHERE NOT EXISTS
             (SELECT 1 FROM intelligence_tasks WHERE slot=n) ORDER BY random() LIMIT 1),1)
         WHERE ${guard} AND state=$5 AND ${active} AND intent='agent'
         AND before_content IS NOT NULL AND after_content IS NOT NULL AND revision_before IS NOT NULL
         AND (NOT $6::boolean OR revision_after IS NOT NULL)
-        RETURNING *`,
+        RETURNING *
+        ), logged AS (
+          INSERT INTO audit(actor,action,target)
+          SELECT user_id,CASE WHEN $6::boolean THEN 'intelligence.restore.approved'
+            ELSE 'intelligence.edit.approved' END,id FROM claimed
+        )
+        SELECT * FROM claimed`,
         [
           ...scope,
           id,
@@ -252,8 +272,13 @@ export function store(db: Database, user: string, workspace: string) {
     async complete(id: string, revision: string, restore: boolean) {
       const state = restore ? 'restored' : 'completed'
       await db.query(
-        `UPDATE intelligence_tasks SET state=$4,activity=activity||$5::jsonb,updated_at=now(),slot=null,
-        revision_after=$6 WHERE ${guard} AND state='verifying'`,
+        `WITH verified AS (
+          UPDATE intelligence_tasks SET state=$4,activity=activity||$5::jsonb,updated_at=now(),slot=null,
+          revision_after=$6 WHERE ${guard} AND state='verifying' RETURNING user_id,state,id
+        )
+        INSERT INTO audit(actor,action,target)
+        SELECT user_id,CASE WHEN state='restored' THEN 'intelligence.restore.verified'
+          ELSE 'intelligence.edit.verified' END,id FROM verified`,
         [
           ...scope,
           id,
