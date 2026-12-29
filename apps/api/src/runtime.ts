@@ -149,8 +149,8 @@ export function runtime(db: Database, cfg: Config) {
     if (!('content' in result)) throw new Fault(400, 'Expected a text file')
     return result
   }
-  async function list(id: string, path: string) {
-    const result = await files(id, path)
+  async function list(id: string, path: string, offset = 0) {
+    const result = await files(id, path, offset)
     if (!('entries' in result)) throw new Fault(400, 'Expected a folder')
     return result
   }

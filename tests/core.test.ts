@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
+import { cloud } from '../apps/api/src/cloud.ts'
+import { runtime } from '../apps/api/src/runtime.ts'
 import { build } from '../apps/api/src/app.ts'
 import { connect, migrate, type Database } from '../apps/api/src/db.ts'
 import { config } from '../apps/api/src/config.ts'
@@ -111,9 +113,29 @@ test('versioned API, idempotent create, tenant isolation including preview and a
   expect(first.statusCode).toBe(202)
   const id = first.json().id
   expect((await create()).json().id).toBe(id)
+  expect(
+    (await call('/workspaces', 'POST', { name: 'Other' }, { 'idempotency-key': 'request-one' }))
+      .statusCode,
+  ).toBe(409)
+  expect(
+    (await call('/workspaces', 'POST', { name: 'Oversized', profile: 'large' })).statusCode,
+  ).toBe(409)
   await core.manager.schedule()
   const ws = '/workspaces/' + id
   expect((await call(ws)).json().state).toBe('running')
+  expect((await call('/usage')).json()).toMatchObject({
+    active: 1,
+    limit: 2,
+    cores: 1,
+    memoryMb: 2048,
+    reservedDiskMb: 16,
+  })
+  expect((await other.call('/usage')).json()).toMatchObject({
+    active: 0,
+    storageBytes: 0,
+    reservedDiskMb: 0,
+  })
+  expect((await call('/usage')).json().storageBytes).toBeGreaterThan(0)
   expect((await call(ws + '/events')).json().events.map((e: { state: string }) => e.state)).toEqual(
     ['queued', 'provisioning', 'running'],
   )
@@ -177,10 +199,19 @@ test('versioned API, idempotent create, tenant isolation including preview and a
   await call(ws + '/suspend', 'POST')
   expect((await fetch(preview)).status).toBe(404)
   expect((await call(ws + '/files')).statusCode).toBe(409)
+  expect((await call('/usage')).json()).toMatchObject({ active: 0, cores: 0, reservedDiskMb: 16 })
+  const limited = cloud(db, { ...cfg, CAPACITY_STORAGE_MB: 16 }, runtime(db, cfg))
+  await expect(
+    limited.create(other.id, { name: 'no space', profile: 'small', template: 'blank' }),
+  ).rejects.toMatchObject({ statusCode: 409 })
   await call(ws + '/resume', 'POST')
   await core.manager.schedule()
   expect((await call(ws + '/files?path=index.html')).json().content).toBe(write.content)
+  expect((await fetch(preview)).status).toBe(404)
+  const fresh = (await call(ws + '/preview', 'POST', { port: 3000 })).json().url
+  expect((await fetch(fresh)).status).toBe(200)
   await call('/logout', 'POST')
+  expect((await fetch(fresh)).status).toBe(404)
   expect((await fetch(preview)).status).toBe(404)
   await other.call('/account', 'DELETE', { confirm: 'DELETE' })
   expect((await other.call('/workspaces')).statusCode).toBe(401)
@@ -202,6 +233,11 @@ test('transactional directory operations and idle suspension retain files', asyn
     (await call(route, 'POST', { action: 'rename', path: 'copy', to: 'dst' })).statusCode,
   ).toBe(200)
   expect((await call(route + '?path=dst/a')).json().content).toBe('test')
+  const context = '/workspaces/' + ws.id + '/intelligence/context'
+  expect(
+    (await call(context + '?offset=1')).json().entries.map((entry: { name: string }) => entry.name),
+  ).toEqual(['src'])
+  expect((await call(context + '?offset=2')).json().entries).toEqual([])
   await db.query("UPDATE workspaces SET last_active=now()-interval '1 hour' WHERE id=$1", [ws.id])
   await core.manager.expire()
   expect((await core.manager.owned(id, ws.id, false)).state).toBe('suspended')
@@ -244,7 +280,11 @@ test('admin scope cannot be self-granted, content is withheld and controls are a
     (await admin.call('/admin')).json().workspaces.some((w: { id: string }) => w.id === row.id),
   ).toBe(true)
   expect((await admin.call('/workspaces/' + row.id + '/files')).statusCode).toBe(404)
-  expect((await admin.call('/admin/metrics')).body).toContain('devora_queue_depth')
+  const metrics = (await admin.call('/admin/metrics')).body
+  expect(metrics).toContain('devora_queue_depth')
+  expect(metrics).toContain('devora_http_duration_seconds_bucket{le="0.3"}')
+  expect(metrics).toContain('devora_reserved_storage_mib')
+  expect(metrics).not.toContain(guest.id)
   expect((await admin.call('/admin', 'PATCH', { draining: true })).statusCode).toBe(200)
   expect((await guest.call('/workspaces', 'POST', { name: 'Rejected' })).statusCode).toBe(503)
   await admin.call('/admin', 'PATCH', { draining: false })

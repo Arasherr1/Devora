@@ -15,11 +15,17 @@ export function operations(
   rt: Runtime,
 ) {
   const path = '/api/v1/admin'
+  const bounds = [0.025, 0.05, 0.1, 0.2, 0.3, 0.5, 1, 2, 5, 10]
+  const buckets = bounds.map(() => 0)
   const counters = { requests: 0, failures: 0, seconds: 0 }
   app.addHook('onResponse', async (_req, reply) => {
     counters.requests++
     if (reply.statusCode >= 500) counters.failures++
-    counters.seconds += reply.elapsedTime / 1000
+    const elapsed = reply.elapsedTime / 1000
+    counters.seconds += elapsed
+    bounds.forEach((bound, i) => {
+      if (elapsed <= bound) buckets[i]++
+    })
   })
   const requireAdmin = async (req: FastifyRequest) => {
     if (req.actor.role !== 'admin') throw new Fault(403, 'Administrator access required')
@@ -31,12 +37,14 @@ export function operations(
       cores: number
       memory: number
       queued: number
+      disk: string
       storage: string
       units: string
     }>(`
     SELECT COALESCE(SUM(p.cores) FILTER(WHERE w.reserved),0) AS cores,
       COALESCE(SUM(p.memory_mb) FILTER(WHERE w.reserved),0) AS memory,
       COUNT(*) FILTER(WHERE w.state='queued') AS queued,
+      COALESCE(SUM(CASE WHEN w.runtime='storage' THEN 16 ELSE p.disk_mb END),0) AS disk,
       (SELECT COALESCE(SUM(octet_length(content)),0) FROM files) AS storage,
       (SELECT COALESCE(SUM(units),0) FROM intelligence_usage WHERE day=(now() AT TIME ZONE 'UTC')::date) AS units
     FROM workspaces w JOIN profiles p ON p.id=w.profile`)
@@ -47,9 +55,50 @@ export function operations(
       usedMb: Number(row.memory),
       queued: Number(row.queued),
       storageBytes: Number(row.storage),
+      diskMb: cfg.CAPACITY_STORAGE_MB,
+      reservedDiskMb: Number(row.disk),
       aiUnits: Number(row.units),
     }
   }
+  app.get('/api/v1/usage', async (req) => {
+    const {
+      rows: [row],
+    } = await db.query<{
+      active: number
+      limit_active: number
+      queued: number
+      cores: string
+      memory: string
+      disk: string
+      bytes: string
+      ai_units: number
+      ai_requests: number
+    }>(
+      `SELECT u.active_limit AS limit_active,
+        count(w.id) FILTER (WHERE reserved)::int AS active,
+        count(w.id) FILTER (WHERE w.state='queued')::int AS queued,
+        coalesce(sum(p.cores) FILTER(WHERE reserved),0) AS cores,
+        coalesce(sum(p.memory_mb) FILTER(WHERE reserved),0) AS memory,
+        coalesce(sum(CASE WHEN w.runtime='storage' THEN 16 ELSE p.disk_mb END),0) AS disk,
+        (SELECT coalesce(sum(octet_length(f.content)),0) FROM files f JOIN workspaces s ON s.id=f.workspace_id WHERE s.user_id=u.id) AS bytes,
+        coalesce(a.units,0) AS ai_units, coalesce(a.requests,0) AS ai_requests
+       FROM users u LEFT JOIN workspaces w ON w.user_id=u.id LEFT JOIN profiles p ON w.profile=p.id
+       LEFT JOIN intelligence_usage a ON a.user_id=u.id AND a.day=(now() AT TIME ZONE 'UTC')::date
+       WHERE u.id=$1 GROUP BY u.id,a.units,a.requests`,
+      [req.actor.id],
+    )
+    return {
+      active: row.active,
+      limit: row.limit_active,
+      queued: row.queued,
+      cores: Number(row.cores),
+      memoryMb: Number(row.memory),
+      reservedDiskMb: Number(row.disk),
+      storageBytes: Number(row.bytes),
+      aiUnits: row.ai_units,
+      aiRequests: row.ai_requests,
+    }
+  })
   app.get(path + '/metrics', { preHandler: requireAdmin }, async (req, reply) => {
     const u = await usage()
     await audit(db, req.actor.id, 'admin.metrics')
@@ -59,10 +108,17 @@ export function operations(
         [
           'devora_requests_total ' + counters.requests,
           'devora_errors_total ' + counters.failures,
+          '# TYPE devora_http_duration_seconds histogram',
+          ...bounds.map(
+            (limit, i) => 'devora_http_duration_seconds_bucket{le="' + limit + '"} ' + buckets[i],
+          ),
+          'devora_http_duration_seconds_bucket{le="+Inf"} ' + counters.requests,
           'devora_http_duration_seconds_sum ' + counters.seconds,
           'devora_http_duration_seconds_count ' + counters.requests,
           'devora_reserved_cores ' + u.usedCores,
           'devora_reserved_memory_mib ' + u.usedMb,
+          'devora_reserved_storage_mib ' + u.reservedDiskMb,
+          'devora_storage_capacity_mib ' + u.diskMb,
           'devora_queue_depth ' + u.queued,
           'devora_database_source_bytes ' + u.storageBytes,
           'devora_ai_units_today ' + u.aiUnits,

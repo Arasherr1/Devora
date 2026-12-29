@@ -69,6 +69,7 @@ export async function migrate(url?: string, path?: string) {
       'services/intelligence/schema.sql',
       'services/github/schema.sql',
       'database/migrations/002_snapshots.sql',
+      'database/migrations/003_run_grants.sql',
     ]) {
       const sql = await readFile(new URL('../../../' + version, import.meta.url), 'utf8')
       const checksum = createHash('sha256').update(sql).digest('hex')

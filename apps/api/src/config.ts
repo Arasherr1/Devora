@@ -30,6 +30,7 @@ const schema = z.object({
     .optional(),
   GITHUB_PRIVATE_KEY_FILE: z.string().min(1).optional(),
   GITHUB_WEBHOOK_SECRET: z.string().min(32).optional(),
+  CAPACITY_STORAGE_MB: z.coerce.number().int().min(16).max(16777216).default(65536),
   CAPACITY_CORES: z.coerce.number().int().min(1).max(512).default(4),
   CAPACITY_MB: z.coerce.number().int().min(512).max(1048576).default(8192),
   IDLE_MINUTES: z.coerce.number().int().min(1).max(1440).default(30),

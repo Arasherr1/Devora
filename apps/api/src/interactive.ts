@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { WebSocket, WebSocketServer } from 'ws'
 import { createServer } from 'node:http'
 import { extname } from 'node:path'
@@ -9,7 +9,14 @@ import type { Database } from './db.ts'
 import type { Cloud } from './cloud.ts'
 import { computeUrl, type Runtime } from './runtime.ts'
 
-type Grant = { user: string; session: string; id: string; port: number; expires: number }
+type Grant = {
+  run: string
+  user: string
+  session: string
+  id: string
+  port: number
+  expires: number
+}
 const mime: Record<string, string> = {
   '.html': 'text/html',
   '.css': 'text/css',
@@ -18,27 +25,33 @@ const mime: Record<string, string> = {
   '.json': 'application/json',
 }
 const params = z.object({ id: z.uuid() })
-function bridge(socket: WebSocket, target: string, cfg: Config, check: () => Promise<boolean>) {
+function bridge(
+  socket: WebSocket,
+  target: string,
+  cfg: Config,
+  check: (activity: boolean) => Promise<boolean>,
+) {
   const backend = new WebSocket(target, {
     headers: { Authorization: 'Bearer ' + cfg.COMPUTE_TOKEN },
     handshakeTimeout: 15000,
     maxPayload: target.includes('/lsp?') ? 1048576 : 262144,
     perMessageDeflate: false,
   })
+  let input = false
   const close = () => {
     clearInterval(timer)
     socket.close()
     backend.close()
   }
-  const timer = setInterval(
-    () =>
-      void check()
-        .then((ok) => {
-          if (!ok) close()
-        })
-        .catch(close),
-    5000,
-  )
+  const timer = setInterval(() => {
+    const active = input
+    input = false
+    void check(active)
+      .then((ok) => {
+        if (!ok) close()
+      })
+      .catch(close)
+  }, 5000)
   const send = (to: WebSocket, data: Buffer, binary: boolean) => {
     if (
       (data.byteLength > 65536 && to === backend && !target.includes('/lsp?')) ||
@@ -50,7 +63,10 @@ function bridge(socket: WebSocket, target: string, cfg: Config, check: () => Pro
   }
   socket.pause()
   backend.once('open', () => socket.resume())
-  socket.on('message', (msg: Buffer, binary) => send(backend, msg, binary))
+  socket.on('message', (msg: Buffer, binary) => {
+    input = true
+    send(backend, msg, binary)
+  })
   backend.on('message', (msg: Buffer, binary) => send(socket, msg, binary))
   for (const s of [backend, socket]) {
     s.once('close', close)
@@ -66,11 +82,23 @@ export function interactive(
 ) {
   const hostPort = '127.0.0.1:' + cfg.LOCAL_PREVIEW_PORT
   const preview = 'http://' + hostPort
-  const valid = async (g: Grant) => {
+  const valid = async (g: Grant, activity = false) => {
     if (g.expires <= Date.now() || !(await active(db, g.session, g.user))) return false
-    return !!(await manager.owned(g.user, g.id))
+    return (await manager.owned(g.user, g.id, true, activity)).run_id === g.run
   }
   const base = '/api/v1/workspaces/:id'
+  const grants = new WeakMap<FastifyRequest, Grant>()
+  async function authorize(req: FastifyRequest, id: string) {
+    const w = await manager.owned(req.actor.id, id)
+    grants.set(req, {
+      id,
+      run: w.run_id,
+      session: req.actor.session,
+      user: req.actor.id,
+      expires: Infinity,
+      port: 0,
+    })
+  }
   app.get(
     base + '/terminal',
     {
@@ -79,15 +107,15 @@ export function interactive(
         if (!rt.docker) throw new Fault(503, 'Terminal requires compute')
         const { id } = params.parse(req.params)
         z.object({ session: z.uuid() }).parse(req.query)
-        await manager.owned(req.actor.id, id)
+        await authorize(req, id)
         await audit(db, req.actor.id, 'terminal.attached', id)
       },
     },
     (socket, req) => {
       const { id } = params.parse(req.params)
       const { session } = z.object({ session: z.uuid() }).parse(req.query)
-      bridge(socket, computeUrl + id + '/terminal?session=' + session, cfg, () =>
-        valid({ id, session: req.actor.session, user: req.actor.id, expires: Infinity, port: 0 }),
+      bridge(socket, computeUrl + id + '/terminal?session=' + session, cfg, (activity) =>
+        valid(grants.get(req)!, activity),
       )
     },
   )
@@ -100,15 +128,15 @@ export function interactive(
         if (!rt.docker || !cfg.ENABLE_LSP) throw new Fault(503, 'Language service is disabled')
         const { id } = params.parse(req.params)
         lsp.parse(req.query)
-        await manager.owned(req.actor.id, id)
+        await authorize(req, id)
         await audit(db, req.actor.id, 'language.attached', id)
       },
     },
     (socket, req) => {
       const { id } = params.parse(req.params)
       const { language } = lsp.parse(req.query)
-      bridge(socket, computeUrl + id + '/lsp?language=' + language, cfg, () =>
-        valid({ id, session: req.actor.session, user: req.actor.id, expires: Infinity, port: 0 }),
+      bridge(socket, computeUrl + id + '/lsp?language=' + language, cfg, (activity) =>
+        valid(grants.get(req)!, activity),
       )
     },
   )
@@ -119,14 +147,21 @@ export function interactive(
       .object({ port: z.number().int().min(1024).max(65535) })
       .strict()
       .parse(req.body)
-    await manager.owned(req.actor.id, id)
+    const w = await manager.owned(req.actor.id, id)
     if (!cfg.ENABLE_PREVIEW) throw new Fault(503, 'Local preview is disabled')
     for (const [key, g] of tickets) if (g.expires <= Date.now()) tickets.delete(key)
     if (tickets.size >= 256) throw new Fault(429, 'Preview limit reached')
     const key = token(),
       expires = Date.now() + 600000
     await audit(db, req.actor.id, 'preview.granted', id)
-    tickets.set(key, { user: req.actor.id, session: req.actor.session, id, port, expires })
+    tickets.set(key, {
+      run: w.run_id,
+      user: req.actor.id,
+      session: req.actor.session,
+      id,
+      port,
+      expires,
+    })
     return { url: preview + '/' + key + '/', expires }
   })
   if (!cfg.ENABLE_PREVIEW) return
@@ -136,6 +171,19 @@ export function interactive(
     const [, key, ...parts] = u.pathname.split('/')
     const g = tickets.get(key)
     if (!g || !(await valid(g))) return
+    if (
+      parts.some((segment) => {
+        const value = decodeURIComponent(segment)
+        return (
+          value === '.' ||
+          value === '..' ||
+          value.includes('\\') ||
+          value.includes('/') ||
+          value.includes('\0')
+        )
+      })
+    )
+      return
     const path = parts.join('/')
     return { path, g, target: computeUrl + g.id + '/preview/' + g.port + '/' + path + u.search }
   }
