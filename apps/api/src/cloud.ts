@@ -10,6 +10,7 @@ type Workspace = Creation & {
   reserved: boolean
   initialized: boolean
   user_id: string
+  run_id: string
   repo_id: string | null
 }
 const fields =
@@ -23,7 +24,7 @@ export function cloud(
   archive?: (userId: string, repoId: string, branch: string) => Promise<Uint8Array>,
 ) {
   const mode = cfg.RUNTIME
-  async function owned(user: string, id: string, running = true) {
+  async function owned(user: string, id: string, running = true, touch = running) {
     const row = (
       await db.query<Workspace>(
         'SELECT * FROM workspaces WHERE id=$1 AND user_id=$2 AND runtime=$3',
@@ -32,12 +33,30 @@ export function cloud(
     ).rows[0]
     if (!row) throw new Fault(404, 'Workspace not found')
     if (running && row.state !== 'running') throw new Fault(409, 'Workspace is not running')
-    if (running)
+    if (touch)
       await db.query(
-        "UPDATE workspaces SET last_active=now() WHERE id=$1 AND last_active<now()-interval '10 seconds'",
-        [id],
+        "UPDATE workspaces SET last_active=now() WHERE id=$1 AND run_id=$2 AND state='running' AND last_active<now()-interval '10 seconds'",
+        [id, row.run_id],
       )
     return row
+  }
+  async function capacity(q: Query, profile: Creation['profile'], creating: boolean) {
+    const row = (
+      await q.query<{ cores: number; memory_mb: number; storage: number; queued: number }>(
+        `SELECT cores,memory_mb,
+          (SELECT count(*)::int FROM workspaces WHERE state='queued') AS queued,
+          (SELECT coalesce(sum(CASE WHEN w.runtime='storage' THEN 16 ELSE wp.disk_mb END),0)
+             FROM workspaces w JOIN profiles wp ON wp.id=w.profile)
+          + CASE WHEN $2::boolean THEN (CASE WHEN $3='storage' THEN 16 ELSE disk_mb END) ELSE 0 END AS storage
+        FROM profiles WHERE id=$1`,
+        [profile, creating, mode],
+      )
+    ).rows[0]
+    if (!row || row.cores > cfg.CAPACITY_CORES || row.memory_mb > cfg.CAPACITY_MB)
+      throw new Fault(409, 'Profile exceeds node capacity')
+    if (Number(row.storage) > cfg.CAPACITY_STORAGE_MB)
+      throw new Fault(409, 'Persistent storage fully reserved')
+    if (row.queued >= 50) throw new Fault(429, 'Workspace queue is full')
   }
   async function create(user: string, input: Creation, key?: string) {
     if (input.repoId && (!archive || !input.branch || input.repository))
@@ -49,21 +68,37 @@ export function cloud(
       if (key) {
         const existing = (
           await q.query(
-            'SELECT ' + fields + ' FROM workspaces WHERE user_id=$1 AND request_key=$2',
+            'SELECT ' +
+              fields +
+              ',runtime,repo_id,branch FROM workspaces WHERE user_id=$1 AND request_key=$2',
             [user, key],
           )
         ).rows[0]
-        if (existing) return existing
+        if (existing) {
+          const { runtime, repo_id, branch, ...result } = existing
+          if (
+            runtime !== mode ||
+            repo_id !== (input.repoId ?? null) ||
+            branch !== (input.branch ?? null) ||
+            result.name !== input.name ||
+            result.repository !== (input.repository ?? null) ||
+            result.template !== input.template ||
+            result.profile !== input.profile
+          )
+            throw new Fault(409, 'Idempotency key already used for another request')
+          return result
+        }
       }
       if (settings.draining) throw new Fault(503, 'Node draining')
       const count = (
-        await q.query<{ total: number; mine: number; queued: number }>(
-          "SELECT count(*)::int AS total,count(*) FILTER (WHERE user_id=$1)::int AS mine,count(*) FILTER (WHERE state='queued')::int AS queued FROM workspaces",
+        await q.query<{ total: number; mine: number }>(
+          'SELECT count(*)::int AS total,count(*) FILTER (WHERE user_id=$1)::int AS mine FROM workspaces',
           [user],
         )
       ).rows[0]
-      if (count.mine >= 12 || count.total >= 400 || count.queued >= 50)
+      if (count.mine >= 12 || count.total >= 400)
         throw new Fault(429, 'Workspace or queue limit reached')
+      await capacity(q, input.profile, true)
       const { name, profile, template, repository, branch } = input
       const row = (
         await q.query<Workspace>(
@@ -159,7 +194,7 @@ export function cloud(
         }
       }
       await db.query(
-        "UPDATE workspaces SET initialized=true,state='running',updated_at=now(),last_active=now() WHERE id=$1",
+        "UPDATE workspaces SET initialized=true,run_id=gen_random_uuid(),state='running',updated_at=now(),last_active=now() WHERE id=$1",
         [w.id],
       )
     } catch {
@@ -225,6 +260,7 @@ export function cloud(
         return false
       if ((action === 'suspend' || action === 'restart') && w.state !== 'running')
         throw new Fault(409, 'Workspace is not running')
+      if (starting || action === 'restart') await capacity(q, w.profile, false)
       if (starting && w.reserved) throw new Fault(409, 'Confirm stop first')
       await q.query('UPDATE workspaces SET state=$2,error=null,updated_at=now() WHERE id=$1', [
         id,

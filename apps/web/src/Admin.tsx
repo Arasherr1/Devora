@@ -11,6 +11,8 @@ type Snapshot = {
     memoryMb: number
     usedCores: number
     usedMb: number
+    diskMb: number
+    reservedDiskMb: number
     storageBytes: number
     queued: number
     aiUnits: number
@@ -66,6 +68,7 @@ export default function Admin({ auth }: { auth: Auth }) {
             {[
               [t.cpu, c.usedCores + ' / ' + c.cores],
               [t.memory, c.usedMb + ' / ' + c.memoryMb],
+              [t.diskReserved, c.reservedDiskMb + ' / ' + c.diskMb],
               [t.storageUsed, c.storageBytes],
               [t.queued, c.queued],
               [t.aiUnits, c.aiUnits],

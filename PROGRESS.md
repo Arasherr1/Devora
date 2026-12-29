@@ -21,3 +21,11 @@ Reopened phase 0 for inventory and restored developer onboarding. Next acceptanc
 ### Phase 4 and 12 · local browser demo
 
 [Draft PR 4](https://github.com/Arasherr1/Devora/pull/4) opened at f261ad4. CI run 52559286834 reproduced the three formatting failures. Replaced the source-mutating builder with distinct Vite modes, shared pure templates and a loopback-only static server. Built a local static Space folder with three sample projects. Chromium at 390 × 844 passed the edit, reload, reset, request monitoring and home accessibility scenario. Inspected landing, home and editor captures. No upload. Browser storage is a demonstration boundary and does not supply server authentication or execution. Broader type checks, CI and integration are still pending.
+
+## New base 9deb564 · dev/workspace-protections
+
+GitHub reported PR 4 already merged on resumption. Its final CI run 52560240212 passed at 79eda32. Verified main tree 60e7410 equals the last demo tree, then created a separate development branch. No main write, merge or deployment by this session.
+
+### Phases 2, 3, 6 and 11
+
+Migration 003 rotates per-run grants. Queue admission now accounts for persistent logical storage and rejects impossible profiles and mismatched request replays. Account shows owner-scoped usage. Admin monitoring exposes storage reservations and latency buckets. Fixed offset propagation for context browsing. Real local PostgreSQL 17 passed both migration passes and all six Core scenarios twice, including revoked previews after resume, cross-user denial, idle suspension, directory pagination and storage reservation. The concurrent embedded suite exceeded its startup timeout under CPU contention. Rechecking sequentially. No claim of physical Docker quota enforcement.

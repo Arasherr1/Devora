@@ -15,3 +15,11 @@ Studio → separate private Preview origin → one authorized workspace port or 
 - Intelligence receives scoped tools and bounded project context, never a Docker socket, session token or database credentials in model input. External models and private inference need independent policy and evidence.
 
 See docs/adr/0001-foundation.md and docs/security/threat-model.md. These are design invariants and release requirements. PROGRESS.md records which are actually implemented.
+
+## Single-node admission and revocation
+
+A row lock on the singleton settings row serializes admission, queue decisions and draining. Each existing Docker workspace consumes its profile's full logical disk reservation through deletion. Each database workspace reserves its 16 MiB source limit. This includes queued, suspended and failed records. Configure `CAPACITY_STORAGE_MB` below actual free space after provision for database overhead, images, builds and backups. Reservations cannot enforce a filesystem quota against shell writes. Database file operations have an independent transactional byte and entry limit. Docker remains restricted to trusted fixtures.
+
+Request keys are scoped to a user. A retry must describe the same input and runtime. A different request under the same key returns 409. CPU and memory are held through stop confirmation. Only one active scheduler may reconcile this database. The deployment needs leases and node fencing before adding control-plane replicas.
+
+Migration 003 adds a per-run UUID. Each successful startup generates a new UUID, so an earlier preview grant cannot regain access after a restart. Socket bridges recheck owner, run, session and suspension every five seconds. A session can remain connected during that interval. Polling alone does not refresh activity. Terminal and language input do. Tickets are local process memory, never persisted. Reload the preview to request a fresh ticket.

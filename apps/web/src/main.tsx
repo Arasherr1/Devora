@@ -50,6 +50,7 @@ import './ide.css'
 
 const GitHub = lazy(() => import('./GitHub'))
 const Studio = lazy(() => import('./Studio'))
+const Usage = lazy(() => import('./Usage'))
 const Admin = lazy(() => import('./Admin'))
 const root = document.documentElement
 root.lang = locale.language
@@ -777,6 +778,11 @@ function Account({
             <GitHub csrf={auth.csrf} publish />
           </Suspense>
         </details>
+      )}
+      {!auth.demo && (
+        <Suspense fallback={<Loading />}>
+          <Usage />
+        </Suspense>
       )}
       <h2>{t.sessions}</h2>
       {devices.map((d) => (
