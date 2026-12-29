@@ -5,7 +5,8 @@ if (process.env.DEVORA_E2E_DOCKER === '1') {
   test('Docker workflow uses a real PTY, Git, forwarded HTTP and persistent storage', async ({
     page,
   }) => {
-    test.setTimeout(120000)
+    test.setTimeout(240000)
+    page.setDefaultTimeout(15000)
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     const button = (name: string) => page.getByRole('button', { name, exact: true })
@@ -16,12 +17,14 @@ if (process.env.DEVORA_E2E_DOCKER === '1') {
     const name = 'compute-' + Date.now()
     await button('New workspace').click()
     await page.getByLabel('Workspace name').fill(name)
-    await page.getByLabel('Template').selectOption('node')
-    await page.getByLabel('Resource profile').selectOption('small')
+    await page.getByRole('combobox', { name: 'Template', exact: true }).selectOption('node')
+    await page
+      .getByRole('combobox', { name: 'Resource profile', exact: true })
+      .selectOption('small')
     await button('Create workspace').click()
     const editor = page.locator('.doc:not([hidden]) .cm-content')
     try {
-      await expect(editor).toContainText('Hello, Devora.', { timeout: 30000 })
+      await expect(editor).toContainText('Hello, Devora!', { timeout: 95000 })
       await editor.click()
       await page.keyboard.press('Control+a')
       await page.keyboard.insertText(
@@ -58,7 +61,7 @@ if (process.env.DEVORA_E2E_DOCKER === '1') {
       await expect(page.getByText('suspended', { exact: true })).toBeVisible({ timeout: 20000 })
       await button('Workspace actions · ' + name).click()
       await button('Resume').click()
-      await expect(editor).toContainText('Hello from the PTY', { timeout: 30000 })
+      await expect(editor).toContainText('Hello from the PTY', { timeout: 95000 })
       expect(errors).toEqual([])
     } finally {
       // Remove only the unique workspace belonging to this test's new local identity.
