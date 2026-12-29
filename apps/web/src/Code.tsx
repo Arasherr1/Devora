@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { basicSetup } from 'codemirror'
 import { Compartment, EditorState, type Extension } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
@@ -17,10 +17,25 @@ import { HighlightStyle, indentUnit, syntaxHighlighting } from '@codemirror/lang
 import { openSearchPanel, closeSearchPanel } from '@codemirror/search'
 import { linter } from '@codemirror/lint'
 import { tags } from '@lezer/highlight'
-import { Copy, ClipboardPaste, Redo2, Undo2, Search, Settings2, Braces } from 'lucide-react'
+import {
+  BookOpen,
+  FilePenLine,
+  Copy,
+  ClipboardPaste,
+  Redo2,
+  Undo2,
+  Search,
+  Settings2,
+  Braces,
+} from 'lucide-react'
 import { t } from './i18n'
-import { Dialog, IconButton } from './ui'
+import { languageClient } from './lsp'
+import { setDiagnostics } from '@codemirror/lint'
+import { editorCopy as labels } from './editorCopy'
+import { Dialog, IconButton, Loading } from './ui'
 import { Keyboard, type CodingKey } from './Keyboard'
+
+const ReadingView = lazy(() => import('./Markdown'))
 
 type Config = { size: number; indent: number; wrap: boolean; keys: boolean; symbols: string }
 const syntax = syntaxHighlighting(
@@ -142,20 +157,27 @@ export default function Code({
   save,
   report,
   hidden = false,
+  lspWorkspace,
+  jump,
 }: {
   file: DocumentState
   edit: (value: string) => void
   save: () => void
   report: (msg: string) => void
   hidden?: boolean
+  lspWorkspace?: string
+  jump?: { line: number; query: string }
 }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView>(null)
   const [settings, setSettings] = useState(false)
+  const [reading, setReading] = useState(false)
+  const markdown = /\.(?:md|markdown)$/i.test(file.path)
   const [config, setConfig] = useState(getConfig)
   const [pos, setPos] = useState({ line: 1, col: 1 })
   const callbacks = useRef({ edit, save, report })
   callbacks.current = { edit, save, report }
+  const [service] = useState(() => new Compartment())
   const [prefs] = useState(() => new Compartment())
   useEffect(() => {
     const lang = new Compartment()
@@ -167,6 +189,7 @@ export default function Code({
         syntax,
         basicSetup,
         lang.of([]),
+        service.of([]),
         prefs.of(preferences(config)),
         EditorView.contentAttributes.of({
           'aria-label': file.path,
@@ -195,6 +218,7 @@ export default function Code({
       ],
     })
     view.current = instance
+    setPos({ line: 1, col: 1 })
     void language(file.path)
       .then((value) => {
         if (view.current === instance) instance.dispatch({ effects: lang.reconfigure(value) })
@@ -204,14 +228,44 @@ export default function Code({
       instance.destroy()
       view.current = null
     }
-  }, [file.path, file.generation, prefs])
+  }, [file.path, file.generation, prefs, service])
+  useEffect(() => {
+    const instance = view.current
+    if (!instance || !lspWorkspace || !/\.([cm]?[jt]s|[jt]sx)$/i.test(file.path)) return
+    if (hidden) instance.dispatch(setDiagnostics(instance.state, []))
+    instance.dispatch({
+      effects: service.reconfigure(
+        hidden
+          ? []
+          : languageClient(lspWorkspace, file.path, (msg) => callbacks.current.report(msg)),
+      ),
+    })
+  }, [file.path, file.generation, lspWorkspace, hidden, service])
   useEffect(() => {
     view.current?.dispatch({ effects: prefs.reconfigure(preferences(config)) })
-    localStorage.setItem(configKey, JSON.stringify(config))
+    try {
+      localStorage.setItem(configKey, JSON.stringify(config))
+    } catch {
+      callbacks.current.report(labels.preferenceError)
+    }
   }, [prefs, config])
   useEffect(() => {
-    if (!hidden) view.current?.requestMeasure()
-  }, [hidden])
+    if (!hidden && !reading) view.current?.requestMeasure()
+  }, [hidden, reading])
+  useEffect(() => {
+    const v = view.current
+    if (!jump || !v) return
+    setReading(false)
+    const line = v.state.doc.line(Math.min(Math.max(1, jump.line), v.state.doc.lines))
+    const offset = line.text.toLowerCase().indexOf(jump.query.toLowerCase())
+    const anchor = Math.min(line.to, line.from + Math.max(0, offset))
+    const head = offset < 0 ? anchor : Math.min(line.to, anchor + jump.query.length)
+    v.dispatch({
+      selection: { anchor, head },
+      effects: EditorView.scrollIntoView(anchor, { y: 'center' }),
+    })
+    v.focus()
+  }, [jump])
   function withView(fn: (v: EditorView) => void) {
     if (view.current) {
       fn(view.current)
@@ -297,29 +351,46 @@ export default function Code({
     <div className="doc" hidden={hidden}>
       <div
         ref={host}
+        hidden={reading}
         dir="ltr"
         className="code"
         style={{ '--code-size': config.size + 'px' } as React.CSSProperties}
       />
+      {reading && (
+        <Suspense fallback={<Loading />}>
+          <ReadingView text={file.value} />
+        </Suspense>
+      )}
       <div className="code-tools row">
-        <span>
-          {t.line} {pos.line}, {t.column} {pos.col}
-        </span>
-        <IconButton icon={Undo2} label={t.undo} onClick={() => withView(undo)} />
-        <IconButton icon={Redo2} label={t.redo} onClick={() => withView(redo)} />
-        <IconButton icon={Copy} label={t.copy} onClick={() => withView(copy)} />
-        <IconButton icon={ClipboardPaste} label={t.paste} onClick={() => withView(paste)} />
-        {file.path.endsWith('.json') && (
-          <IconButton icon={Braces} label={t.format} onClick={() => withView(format)} />
+        {markdown && (
+          <IconButton
+            icon={reading ? FilePenLine : BookOpen}
+            label={reading ? labels.markdownEdit : labels.markdown}
+            onClick={() => setReading(!reading)}
+          />
         )}
-        <IconButton
-          icon={Search}
-          label={t.find}
-          onClick={() => view.current && openSearchPanel(view.current)}
-        />
-        <IconButton icon={Settings2} label={t.settings} onClick={() => setSettings(true)} />
+        {!reading && (
+          <>
+            <span>
+              {t.line} {pos.line}, {t.column} {pos.col}
+            </span>
+            <IconButton icon={Undo2} label={t.undo} onClick={() => withView(undo)} />
+            <IconButton icon={Redo2} label={t.redo} onClick={() => withView(redo)} />
+            <IconButton icon={Copy} label={t.copy} onClick={() => withView(copy)} />
+            <IconButton icon={ClipboardPaste} label={t.paste} onClick={() => withView(paste)} />
+            {file.path.endsWith('.json') && (
+              <IconButton icon={Braces} label={t.format} onClick={() => withView(format)} />
+            )}
+            <IconButton
+              icon={Search}
+              label={t.find}
+              onClick={() => view.current && openSearchPanel(view.current)}
+            />
+            <IconButton icon={Settings2} label={t.settings} onClick={() => setSettings(true)} />
+          </>
+        )}
       </div>
-      {config.keys && <Keyboard send={input} symbols={config.symbols} />}
+      {!reading && config.keys && <Keyboard send={input} symbols={config.symbols} />}
       {settings && (
         <Dialog title={t.settings} onClose={() => setSettings(false)}>
           <div className="stack">

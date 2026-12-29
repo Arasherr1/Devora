@@ -4,7 +4,7 @@ A private Go execution node for **trusted, local development fixtures only**. Th
 
 ## Run locally
 
-Use Linux, Go 1.26, GNU Make, a C compiler for race testing, OpenSSL, and a dedicated Linux Docker Engine with API v1.44 and BuildKit. Run as an ordinary user with access to the dedicated Unix socket. Working Docker Hub access or a cached pinned Node image is needed for the build. The image is built for the Go host architecture. The build context contains only the compiled helper and Dockerfile.
+Use Linux, Go 1.26, GNU Make, a C compiler for race testing, OpenSSL, and a dedicated Linux Docker Engine with API v1.44 and BuildKit. Run as an ordinary user with access to the dedicated Unix socket. Working Docker Hub access or a cached pinned Node image is needed for the build. The image is built for the Go host architecture. The build context contains the compiled helper, Dockerfile, language service entry points and pinned TypeScript runtime, declarations and notices from the root frozen install. Run `pnpm install --frozen-lockfile` from the repository root before building the image. No online package installation occurs inside the Docker build.
 
 From this directory, in the environment that will launch both Compute and the API, run the following commands.
 
@@ -52,6 +52,7 @@ All endpoints below require `Authorization: Bearer <COMPUTE_TOKEN>`. Requests ha
 | POST W/import                             | Import one raw GitHub tar.gz snapshot with Content-Type application/gzip and no Content-Encoding into an empty workspace. Returns files and bytes.                                                       |
 | GET W/devcontainer                        | Read-only compatibility check of .devcontainer/devcontainer.json then .devcontainer.json.                                                                                                                |
 | GET W/metrics                             | Docker CPU nanoseconds, memory bytes, PID count and a workspace-reported logical storage estimate. Missing Docker counters may be null.                                                                  |
+| WS W/lsp?language=typescript              | Single-document JSON-RPC language service. Also accepts javascript. The Core proxy requires ENABLE_LSP=true and a Docker workspace.                                                                      |
 | WS W/terminal?session=ID                  | Interactive Bash PTY. Core authenticates the original socket and connects without forwarding browser Origin or cookies.                                                                                  |
 | HTTP or WS W/preview/{port}/{path}        | Forward to the selected workspace loopback, ports 1024–65535. No arbitrary host input.                                                                                                                   |
 
@@ -60,6 +61,16 @@ Editor paths use Go's root-scoped filesystem API. Symlinks, special files, .git 
 Terminal inputs are JSON messages such as `{"type":"input","data":"pwd\r"}` and `{"type":"resize","cols":90,"rows":30}`. Replies contain type output with UTF-8 data or type exit with a numeric code. A code of -1 indicates unavailable status. Reuse the same session ID on reconnect. One writer, four sessions per workspace, 32 per node, 64 KiB input frames, a 32-chunk output queue and a two-hour shell lifetime bound resource use. Output is backpressured. Acknowledged replay is unavailable. Run `exit` inside the shell to terminate it.
 
 Preview requests use a new Docker exec connection to an in-workspace loopback helper. The proxy allows a small request header set and strips credential and cookie headers. Its TCP lifetime is bounded to 15 minutes. The public-facing gateway must separately enforce preview origin isolation, grant expiration, authenticated WebSocket upgrades, session revocation, redirect policy and bandwidth limits. Never route this endpoint directly to Studio's origin.
+
+### JavaScript and TypeScript language service
+
+Rebuild the workspace image and create a fresh fixture before setting `ENABLE_LSP=true` on Core. Existing containers retain their previous image even if the tag was rebuilt. Use a separate node and fresh IDs for testing. Never discard owner volumes to upgrade the helper.
+
+The workspace runs the pinned TypeScript compiler service (Apache-2.0) under the workspace UID with a 256 MiB V8 old-space limit and a two-hour process lifetime. This limit does not cap all native allocations. The service uses one open document and standard TypeScript library declarations. It does not load workspace configuration, dependencies, plugins, other source files, or a language server chosen by a repository. Unresolved imports and missing framework or Node types are expected. Diagnostics are advisory. This service does not replace project builds or test execution.
+
+Send one JSON-RPC 2.0 object per WebSocket text message. The supported LSP subset uses numeric request IDs, UTF-16 coordinates and absolute file URIs beneath `file:///workspace/`. Send `initialize`, `initialized`, `textDocument/didOpen`, full-buffer `textDocument/didChange` with increasing versions, `textDocument/completion`, `textDocument/didClose`, `shutdown` and `exit`. The server pushes `textDocument/publishDiagnostics` on open, change and close. Close the socket when the editor is no longer active. The server accepts up to 128 KiB of UTF-8 source and returns up to 100 diagnostics or completions per message. The node limits sockets to two per workspace, 16 per node and 30 incoming messages per second per connection, each up to 1 MiB. Slow peers, invalid frames or over-limit connections are closed. Core rechecks session and workspace state while connected.
+
+Run `pnpm exec vitest run services/compute/lsp/service.test.ts` from the root for buffer and protocol checks. The Docker integration also checks real diagnostics, updates and completion inside an isolated fixture. With Compute running and its token exported, `pnpm test:compute` exercises the authenticated API bridge, editor writes, local Git, PTY, preview, mock review and lifecycle.
 
 ### Repository and Dev Container policy
 
@@ -73,7 +84,7 @@ The Dev Container preflight accepts strict JSON up to 64 KiB, display name, exac
 
 ## Isolation decision and release gates
 
-Ordinary Docker is a development tool. The opt-in `COMPUTE_MODE=gvisor-evaluation` policy requires a digest-pinned `COMPUTE_IMAGE`, network none, a registered runsc runtime, cgroup v2, memory and swap limiting, PID limiting and CPU period and quota controls. For a locally built evaluation image the immutable ID can be obtained with `docker image inspect devora-workspace:local --format '{{.Id}}'`. The node refuses startup or admission if checks fail. It explicitly requests runsc and rejects conflicting container metadata. There is no automatic fallback. `NODE_ENV=production` is rejected.
+Ordinary Docker is a development tool. The opt-in `COMPUTE_MODE=gvisor-evaluation` policy requires a digest-pinned `COMPUTE_IMAGE`, network none, a registered runsc runtime, cgroup v2, memory and swap limiting, PID limiting and CPU period and quota controls. For a locally built evaluation image the immutable ID can be obtained with `docker image inspect devora-workspace:local --format '{{.Id}}'`. The node refuses startup or admission if checks fail. It explicitly requests runsc and rejects conflicting container metadata. Before first start and on reuse the node inspects the recorded workspace UID and directory, network and namespace configuration, capabilities, device grants, port bindings, mounts and temporary filesystem. Unexpected settings fail closed. A failed inspection can require operator reconciliation. Preserve the volume and inspect the exact workspace labels before taking any recovery action. There is no automatic fallback. `NODE_ENV=production` is rejected.
 
 gVisor permits an OCI-based compatibility evaluation through the existing daemon interface. It adds syscall compatibility and operational risks and requires independent validation of the installed binary. A microVM alternative would require a separate lifecycle, image pipeline, KVM-capable hosts and additional guest management. Neither path has been validated for public workloads.
 

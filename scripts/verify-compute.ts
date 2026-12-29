@@ -15,6 +15,7 @@ const cfg = config({
   ENABLE_MOCK_AI: 'true',
   RUNTIME: 'docker',
   ENABLE_PREVIEW: 'true',
+  ENABLE_LSP: 'true',
   LOCAL_PREVIEW_PORT: '4212',
   COMPUTE_TOKEN: process.env.COMPUTE_TOKEN,
 })
@@ -65,6 +66,86 @@ try {
   await git('stage')
   await git('commit', 'Edit greeting')
   assert.match((await git('log')).output, /Edit greeting/)
+  const second = await fetch(address + '/api/v1/auth/local', {
+    method: 'POST',
+    headers: { origin: cfg.STUDIO_ORIGIN },
+  })
+  assert.equal(second.status, 200)
+  const stranger = second.headers.get('set-cookie')!.split(';')[0]
+  await second.body?.cancel()
+  for (const suffix of ['/lsp?language=typescript', '/terminal?session=' + randomUUID()]) {
+    const endpoint = address.replace('http', 'ws') + '/api/v1' + ws + suffix
+    for (const [cookie, Origin, status] of [
+      [stranger, cfg.STUDIO_ORIGIN, 404],
+      [headers.cookie, 'https://untrusted.invalid', 403],
+    ] as const) {
+      const denied = new WebSocket(endpoint, {
+        headers: { cookie, Origin },
+        handshakeTimeout: 10000,
+      })
+      try {
+        await assert.rejects(
+          once(denied, 'open'),
+          new RegExp('Unexpected server response: ' + status),
+        )
+      } finally {
+        denied.terminate()
+      }
+    }
+  }
+  console.log('Cross-account and cross-origin terminal and language socket denials passed')
+  const lsp = new WebSocket(
+    address.replace('http', 'ws') + '/api/v1' + ws + '/lsp?language=typescript',
+    { headers: { cookie: headers.cookie, Origin: cfg.STUDIO_ORIGIN } },
+  )
+  try {
+    await once(lsp, 'open', { signal: AbortSignal.timeout(12000) })
+    const request = async (message: unknown) => {
+      const next = once(lsp, 'message', { signal: AbortSignal.timeout(30000) })
+      lsp.send(JSON.stringify(message))
+      return JSON.parse((await next)[0].toString())
+    }
+    assert.equal(
+      (await request({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })).result
+        .capabilities.textDocumentSync,
+      1,
+    )
+    lsp.send(JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} }))
+    const uri = 'file:///workspace/demo.ts'
+    const opened = await request({
+      jsonrpc: '2.0',
+      method: 'textDocument/didOpen',
+      params: {
+        textDocument: {
+          uri,
+          text: 'const count: number = "hello"',
+          languageId: 'typescript',
+          version: 1,
+        },
+      },
+    })
+    assert.equal(opened.method, 'textDocument/publishDiagnostics')
+    assert.equal(opened.params.diagnostics[0].code, 2322)
+    const fixed = await request({
+      jsonrpc: '2.0',
+      method: 'textDocument/didChange',
+      params: {
+        textDocument: { uri, version: 2 },
+        contentChanges: [{ text: 'const count = 1\ncount.toFixed()' }],
+      },
+    })
+    assert.deepEqual(fixed.params.diagnostics, [])
+    const completed = await request({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'textDocument/completion',
+      params: { textDocument: { uri }, position: { line: 1, character: 8 } },
+    })
+    assert(completed.result.items.some((item: { label: string }) => item.label === 'toFixed'))
+    console.log('Authenticated workspace TypeScript diagnostics, changes and completion passed')
+  } finally {
+    lsp.close()
+  }
   console.log('CAS write, Git diff, stage, commit and history passed')
   socket = new WebSocket(
     address.replace('http', 'ws') + '/api/v1' + ws + '/terminal?session=' + randomUUID(),

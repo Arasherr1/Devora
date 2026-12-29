@@ -37,3 +37,9 @@ At ae1c4d8, admission and metering reached the development branch. Added scripts
 ### Phases 7 and 8 · reviewed context
 
 After 2ab472e, added bounded context selection, nested additive .gitignore and .devoraignore exclusions, renewed authorization before reading or writing, and per-file review, rejection and checkpoint controls. The 375 × 810 Chromium scenario passed with two real stored files, a third excluded by policy, separate decisions, a verified restore and an axe review. Inference remains the explicitly enabled offline fixture. A batch is a list of independently authorized edits and has no atomic multi-file guarantee. There is no external model validation.
+
+### Phases 4, 6 and 10 · workspace language tools
+
+Following d805fdc, added a single-document JavaScript and TypeScript language service within trusted Docker, strict per-run WebSocket checks, stale diagnostic filtering and bounded completions. Reviewed stale drafts, deletion recovery, Markdown and project search in a mobile editor. Five editor unit cases and three 360 × 740 Chromium scenarios passed. The Go race suite, vet, build, LSP checks and Docker integration passed. The local VFS daemon could not afford the full Debian image, so a temporary pinned Node 24 Bookworm Slim build with Git, Python and the same helper and compiler was used for these local Docker tests. CI must test the checked-in image separately.
+
+The authenticated API exercise passed cross-account and origin denials, language diagnostics and completions, Git commit and diff, a PTY command, forwarded HTTP, offline agent review, suspension, denied preview and resumed files. No external clone, paid call or private inference. This host lacks KVM and verified per-container memory and process controls. Do not use it for untrusted work.

@@ -544,13 +544,104 @@
   .top {
     padding-block: 0;
   }
-  .tool-editor .code-tools {
-    display: none;
-  }
 }
 .palette-input {
   margin-top: 12px;
 }
 .palette-input label {
   flex: 1;
+}
+.conflict {
+  flex-wrap: wrap;
+}
+.conflict p {
+  margin-inline-end: auto;
+}
+.conflict button {
+  padding-inline: 9px;
+}
+dialog:has(.draft-review) {
+  max-width: min(660px, 96vw);
+}
+.draft-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.draft-review .row {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.draft-review p {
+  font-size: 13px;
+}
+.draft-review pre,
+.draft-review textarea {
+  font: 14px/1.6 var(--mono);
+  tab-size: 2;
+  padding: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.draft-review pre {
+  min-height: 48px;
+  max-height: clamp(96px, 22dvh, 240px);
+  overflow: auto;
+  margin: 0;
+  background: var(--surface);
+  border-radius: var(--radius-sm);
+  border-inline-start: 3px solid var(--accent);
+}
+.draft-review textarea {
+  resize: vertical;
+  min-height: 80px;
+  height: clamp(130px, 22dvh, 240px);
+}
+.markdown-reader {
+  flex: 1;
+  padding: 20px clamp(14px, 4vw, 48px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+.markdown-reader > * {
+  margin: 0 auto 1em;
+  max-width: 74ch;
+  width: 100%;
+}
+.markdown-reader p {
+  color: var(--text);
+}
+.markdown-reader h3 {
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--text);
+  font-size: 16px;
+}
+.markdown-reader pre,
+.markdown-reader code {
+  font: 13px/1.6 var(--mono);
+  background: var(--surface);
+  border-radius: var(--radius-sm);
+}
+.markdown-reader pre {
+  overflow: auto;
+  padding: 12px;
+}
+.markdown-reader blockquote {
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--accent);
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .draft-review textarea {
+    font-size: 16px;
+  }
+  .conflict {
+    padding: 5px 8px;
+    gap: 4px;
+  }
+  .conflict p {
+    flex-basis: 100%;
+    padding-inline-start: 4px;
+  }
 }

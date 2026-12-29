@@ -51,6 +51,7 @@ type Engine interface {
 	Capacity(context.Context) (Capacity, error)
 	Change(context.Context, string, string, string) (Workspace, error)
 	Call(context.Context, string, string, p.Request) (p.Response, error)
+	Language(context.Context, string, string) (net.Conn, error)
 	Shell(context.Context, string) (Terminal, error)
 	Forward(context.Context, string, int) (net.Conn, error)
 }

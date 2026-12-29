@@ -46,3 +46,11 @@ Studio strings live in `apps/web/src/i18n.ts`. The Intelligence package owns its
 Run `pnpm build` and `pnpm e2e` from the root. The default Playwright tests use real local sessions, persistent storage, CodeMirror, static preview and two concurrent pages. Axe checks cover selected unauthenticated and authenticated screens. For the Docker workflow, start the trusted-local compute daemon and the Docker-configured local Studio, then run `DEVORA_E2E_DOCKER=1 pnpm e2e compute.spec.ts`. Use only disposable test workspaces.
 
 Inspect narrow portrait, landscape and desktop screens with both themes. Check the command dialog, long path overflow, tab selection, saving, back navigation, interrupted networks and restoring drafts. Verify screen readers, software keyboards, external keyboards, zoom, safe areas and real device performance manually. Browser emulation does not establish native compatibility.
+
+## Editing across devices
+
+A saved revision, an editor buffer and an in-flight request are distinct. Preserve newer typing if a refresh returns late. When another session writes, show the workspace revision alongside the current draft and let the developer review or merge. Recheck the server revision on submission. After a remote deletion, recovery creates a new path without replacing an existing file. Markdown reading mode omits raw HTML, external images and active links. A search result scrolls the selected file to the matching line.
+
+The typing surface loads language support only for the active supported document. TypeScript responses use UTF-16 positions and are scoped to one open revision. Completions insert identifier text only. Keep syntax highlighting available when the server is disabled. Language service failures must remain visible without blocking ordinary saving.
+
+Offline Intelligence shows the fixture label, selected files and individual review states. A rejected patch has no effect on other files. Checkpoint restoration and removal require separate decisions. Browser demo mode explicitly disables the server tools.
