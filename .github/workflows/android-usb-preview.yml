@@ -1,0 +1,80 @@
+name: Android USB preview
+on:
+  push:
+    branches: [dev/android-usb-preview]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Install locked dependencies
+        run: |
+          npm install --global pnpm@11.25.0
+          pnpm install --frozen-lockfile
+          pnpm --filter @devora/mobile run typecheck
+      - name: Prepare private USB-only native bundle
+        working-directory: apps/mobile
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          const config = JSON.parse(readFileSync('app.json', 'utf8'))
+          config.expo.name = 'Devora USB Preview'
+          config.expo.android.package = 'com.devora.usbpreview'
+          writeFileSync('app.json', JSON.stringify(config, null, 2))
+          const file = 'src/App.tsx'
+          const old = 'const origin = studioOrigin(process.env.EXPO_PUBLIC_STUDIO_ORIGIN, __DEV__)'
+          const source = readFileSync(file, 'utf8')
+          if (!source.includes(old)) throw new Error('Origin policy source changed')
+          writeFileSync(file, source.replace(old, "const origin = studioOrigin('http://localhost:3000', true)"))
+          JS
+          pnpm exec expo prebuild --platform android --no-install
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          ns = 'http://schemas.android.com/apk/res/android'
+          ET.register_namespace('android', ns)
+          root = Path('android/app/src/main')
+          manifest = root / 'AndroidManifest.xml'
+          tree = ET.parse(manifest)
+          app = tree.getroot().find('application')
+          assert app is not None
+          app.set('{' + ns + '}networkSecurityConfig', '@xml/devora_usb_network_security')
+          app.attrib.pop('{' + ns + '}usesCleartextTraffic', None)
+          tree.write(manifest, encoding='utf-8', xml_declaration=True)
+          resource = root / 'res/xml/devora_usb_network_security.xml'
+          resource.parent.mkdir(parents=True, exist_ok=True)
+          resource.write_text('<network-security-config><base-config cleartextTrafficPermitted="false"/><domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">localhost</domain></domain-config></network-security-config>\n')
+          PY
+      - name: Build standalone test APK
+        working-directory: apps/mobile/android
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          ./gradlew --no-daemon :app:assembleRelease
+          apk=app/build/outputs/apk/release/app-release.apk
+          test -s "$apk"
+          apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          "$apksigner" verify --print-certs "$apk"
+          mkdir -p "$RUNNER_TEMP/devora-preview"
+          cp "$apk" "$RUNNER_TEMP/devora-preview/Devora-USB-Preview.apk"
+          cd "$RUNNER_TEMP/devora-preview"
+          sha256sum Devora-USB-Preview.apk > SHA256SUMS.txt
+          printf '%s\n' 'Private test only. Start pnpm dev on your trusted computer. Connect Android over USB and run adb reverse tcp:3000 tcp:3000. Install the APK and choose Continue locally. No public server, no real credentials, no production deployment.' > README.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Devora-Android-USB-Preview
+          path: ${{ runner.temp }}/devora-preview/
+          if-no-files-found: error
+          retention-days: 7
