@@ -244,10 +244,17 @@ describe('persisted intelligence HTTP workflows', () => {
     expect(overview.budget.used).toBe(pending.units)
     expect(write).toHaveBeenCalledTimes(1)
     expect((await action(pending.id, 'restore')).statusCode).toBe(404)
-    expect((await db.query('SELECT action FROM audit WHERE actor=$1 AND target=$2 ORDER BY action',[owner,pending.id])).rows).toEqual([
-      {action:'intelligence.edit.approved'},
-      {action:'intelligence.edit.verified'},
-      {action:'intelligence.task.deleted'},
+    expect(
+      (
+        await db.query('SELECT action FROM audit WHERE actor=$1 AND target=$2 ORDER BY action', [
+          owner,
+          pending.id,
+        ])
+      ).rows,
+    ).toEqual([
+      { action: 'intelligence.edit.approved' },
+      { action: 'intelligence.edit.verified' },
+      { action: 'intelligence.task.deleted' },
     ])
   })
 
