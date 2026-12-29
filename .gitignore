@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+.vite/
+*.log
+.devora/
+.env*
+!.env.example
+*.pem
+*.key
+*.tsbuildinfo
+playwright-report/
+test-results/
+.expo/
+.DS_Store

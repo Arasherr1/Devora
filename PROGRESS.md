@@ -5,3 +5,5 @@ Private origin Arasherr1/Devora had no refs. Bootstrap e64a1ef on main contains 
 Phase 0 recorded architecture, constraints, threats and phase gates. Local environment has Node 24, pnpm 11, Chromium and rootless Docker. Go 1.26 installed separately. No /dev/kvm. Docker accepted limits but a probe saw shared cgroup limits. Only trusted fixture execution is allowed. No production credentials, paid inference or GPU requested.
 
 Phase 1 in progress. Next verify locked install and test PostgreSQL migrations, sessions and lifecycle. CI pending the development PR.
+
+Foundation milestone after 989fda7, draft [PR 1](https://github.com/Arasherr1/Devora/pull/1). PostgreSQL 17.12 via rootless Compose and embedded PGlite each passed two consecutive migrations. Fixed missing local data parent on first run. Local development session, static template allocation, file listing and /health exercised through the real Fastify process. Docker adapter tested independently with a trusted fixture. Intelligence 0d54557 adds explicitly simulated review tasks. Integration, CI and negative tests still pending.

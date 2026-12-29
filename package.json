@@ -1,0 +1,36 @@
+{
+  "name": "devora",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env --import tsx scripts/dev.ts",
+    "dev:api": "node --env-file-if-exists=.env --import tsx apps/api/src/main.ts",
+    "db:migrate": "node --env-file-if-exists=.env --import tsx scripts/migrate.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && pnpm -r --if-present run typecheck",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "build": "pnpm --filter @devora/web build",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4",
+    "@electric-sql/pglite": "^0.6.4",
+    "@playwright/test": "^1.59",
+    "@types/node": "^24",
+    "@types/ws": "^8",
+    "@eslint/js": "^10",
+    "eslint": "^10",
+    "prettier": "^3",
+    "tsx": "^4",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8",
+    "vitest": "^4",
+    "ws": "^8"
+  }
+}
