@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState, useCallback, useEffect, useRef, type TouchEvent } from 'react'
 import {
   ChevronDown,
+  Download,
   FileCode2,
   FilePlus2,
   Files as Folders,
@@ -33,6 +34,9 @@ import {
 import { Dialog, ErrorText, IconButton, FileIcon, Loading, Status, TemplateIcon } from './ui'
 import { t } from './i18n'
 import { Files, Palette } from './Files'
+import { editorCopy as copy } from './editorCopy'
+import { dirty, reconcile, supportedText, type Tab } from './editorState'
+import { Review } from './Review'
 const Code = lazy(() => import('./Code'))
 const Terminal = lazy(() => import('./Terminal'))
 const Git = lazy(() => import('./Git'))
@@ -48,7 +52,6 @@ const tools = {
   git: GitBranch,
   ai: Sparkles,
 }
-type Tab = Source & { value: string; generation: number; conflict?: boolean }
 type Tool = keyof typeof tools
 type Props = {
   workspace: Workspace
@@ -59,7 +62,6 @@ type Props = {
   agent: boolean
 }
 type Restore = { tabs: Tab[]; recent: string[]; active: string }
-const dirty = (f: Tab) => f.value !== f.content
 function recover(key: string): Restore {
   try {
     const data = JSON.parse(sessionStorage.getItem(key) ?? 'null')
@@ -85,6 +87,9 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [review, setReview] = useState(false)
+  const [lost, setLost] = useState(false)
+  const [jump, setJump] = useState<{ path: string; line: number; query: string }>()
   const [refresh, setRefresh] = useState(0)
   const [fullscreen, setFullscreen] = useState(false)
   const [palette, setPalette] = useState(false)
@@ -93,14 +98,15 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
   const [panelWidth, setWidth] = useState(246)
   const current = tabs.find((f) => f.path === active)
   const initialized = useRef(false)
-  const persistRef = useRef<() => void>(() => {})
+  const persistRef = useRef<() => boolean>(() => true)
   const lastEditing = useRef(Date.now())
   const sequence = useRef(0)
   const touch = useRef<number | undefined>(undefined)
   const tabBar = useRef<HTMLDivElement>(null)
   const latest = useRef(tabs)
   latest.current = tabs
-  const select = (path: string) => {
+  const select = (path: string, match?: { line: number; query: string }) => {
+    setJump(match ? { path, ...match } : undefined)
     setActive(path)
     setRecent((old) => [path, ...old.filter((p) => p !== path)].slice(0, 8))
   }
@@ -111,11 +117,11 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
     if (next === 'files') setTree(true)
   }
   const openFile = useCallback(
-    async (path: string, silent = false) => {
+    async (path: string, silent = false, match?: { line: number; query: string }) => {
       const request = ++sequence.current
       if (!silent) navigate('editor')
       if (latest.current.some((f) => f.path === path)) {
-        select(path)
+        select(path, match)
         setLoading(false)
         return
       }
@@ -128,17 +134,13 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
       try {
         const f = await getSource(id, path)
         if (sequence.current !== request) return
-        if (
-          typeof f.content !== 'string' ||
-          f.content.includes('\0') ||
-          new Blob([f.content]).size > 524288
-        )
+        if (!supportedText(f.content) || f.path !== path || !f.revision)
           throw new Error(t.unsupported)
         setTabs((old) => [
           ...old.filter((tab) => tab.path !== path),
           { ...f, value: f.content, generation: 0 },
         ])
-        select(path)
+        select(path, match)
       } catch (e) {
         if (sequence.current === request) setError(explain(e))
       } finally {
@@ -187,11 +189,14 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
     el?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
   }, [active, tool])
   persistRef.current = () => {
-    if (!initialized.current) return
+    if (!initialized.current) return true
     try {
       sessionStorage.setItem(key, JSON.stringify({ tabs: tabs.filter(dirty), recent, active }))
+      setLost(false)
+      return true
     } catch {
-      setError(t.lost)
+      setLost(true)
+      return false
     }
   }
   useEffect(() => {
@@ -214,12 +219,14 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
     window.addEventListener('pointerdown', mark)
     window.addEventListener('beforeunload', before)
     window.addEventListener('pagehide', persist)
+    document.addEventListener('visibilitychange', persist)
     return () => {
       persist()
       window.removeEventListener('keydown', mark)
       window.removeEventListener('pointerdown', mark)
       window.removeEventListener('beforeunload', before)
       window.removeEventListener('pagehide', persist)
+      document.removeEventListener('visibilitychange', persist)
     }
   }, [])
   const sync = useCallback(
@@ -228,23 +235,19 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
       if (!previous) return
       try {
         const remote = await getSource(id, path)
-        if (typeof remote.content !== 'string' || new Blob([remote.content]).size > 524288)
+        if (!supportedText(remote.content) || remote.path !== path || !remote.revision)
           throw new Error(t.unsupported)
-        setTabs((old) =>
-          old.map((file) => {
-            if (
-              path !== file.path ||
-              file.revision !== previous.revision ||
-              (!force && remote.revision === file.revision)
-            )
-              return file
-            if (dirty(file) && (!force || previous.value !== file.value))
-              return { ...file, conflict: true }
-            return { ...remote, value: remote.content, generation: file.generation + 1 }
-          }),
-        )
+        setTabs((old) => old.map((file) => reconcile(file, previous, remote, force)))
       } catch (e) {
-        setError(explain(e))
+        if (e instanceof RequestError && e.status === 404 && dirty(previous)) {
+          setTabs((old) =>
+            old.map((file) =>
+              file.path === path && file.revision === previous.revision && dirty(file)
+                ? { ...file, conflict: true }
+                : file,
+            ),
+          )
+        } else setError(explain(e))
       }
     },
     [id],
@@ -258,13 +261,16 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
     check()
     const interval = setInterval(check, 15000)
     document.addEventListener('visibilitychange', check)
+    window.addEventListener('online', check)
     return () => {
       clearInterval(interval)
       document.removeEventListener('visibilitychange', check)
+      window.removeEventListener('online', check)
     }
   }, [id, active, sync, saving, current?.conflict])
   const save = useCallback(async () => {
     if (!current || saving || !dirty(current) || current.conflict) return
+    if (!supportedText(current.value)) return setError(t.unsupported)
     setSaving(true)
     setError('')
     try {
@@ -284,13 +290,35 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
       haptic('success')
     } catch (e) {
       haptic('error')
-      if (e instanceof RequestError && e.status === 409)
-        setTabs((old) => old.map((f) => (f.path === current.path ? { ...f, conflict: true } : f)))
+      if (e instanceof RequestError && [404, 409].includes(e.status))
+        setTabs((old) =>
+          old.map((f) =>
+            f.path === current.path && f.revision === current.revision
+              ? { ...f, conflict: true }
+              : f,
+          ),
+        )
       else setError(explain(e))
     } finally {
       setSaving(false)
     }
   }, [auth.csrf, id, current, saving])
+  function canLeave() {
+    return persistRef.current() || !tabs.some(dirty) || confirm(copy.leave)
+  }
+  function resolve(source: Source, value: string) {
+    if (!current) return
+    setTabs((old) =>
+      old.map((tab) =>
+        tab.path === current.path ? { ...source, value, generation: tab.generation + 1 } : tab,
+      ),
+    )
+    if (source.path !== current.path) {
+      changed()
+      select(source.path)
+    }
+    setReview(false)
+  }
   function closeTab(tab: Tab) {
     if (saving || (dirty(tab) && !confirm(t.revert))) return
     const next = tabs.filter((f) => f.path !== tab.path)
@@ -350,7 +378,13 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
       <header className="top row">
         {!fullscreen && (
           <>
-            <button className="home-button" aria-label={t.back} onClick={back}>
+            <button
+              className="home-button"
+              aria-label={t.back}
+              onClick={() => {
+                if (canLeave()) back()
+              }}
+            >
               <img alt="" src="/devora.svg" width={29} />
             </button>
             <button
@@ -387,6 +421,25 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
           }}
         />
       </header>
+      {lost && tabs.some(dirty) && (
+        <div className="workspace-error row">
+          <ErrorText message={copy.keepOpen} />
+          {current && dirty(current) && (
+            <IconButton
+              icon={Download}
+              label={copy.download}
+              onClick={() => {
+                const url = URL.createObjectURL(new Blob([current.value], { type: 'text/plain' }))
+                const a = document.createElement('a')
+                a.href = url
+                a.download = basename(current.path) + '.draft.txt'
+                a.click()
+                setTimeout(() => URL.revokeObjectURL(url), 5000)
+              }}
+            />
+          )}
+        </div>
+      )}
       {error && (
         <div className="workspace-error row">
           <ErrorText message={error} />
@@ -428,6 +481,7 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
                   newFile,
                   finish: () => setNew(false),
                   report: setError,
+                  openRevision: (path) => tabs.find((f) => f.path === path)?.revision,
                   dirty: (p) => tabs.some((f) => contains(p, f.path) && dirty(f)),
                 }}
               />
@@ -507,7 +561,10 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
             </div>
             {current?.conflict && (
               <div className="conflict row">
-                <p>{t.conflict}</p>
+                <p role="alert">{copy.conflict}</p>
+                <button className="primary" onClick={() => setReview(true)}>
+                  {copy.review}
+                </button>
                 <button
                   className="secondary"
                   onClick={() => {
@@ -526,7 +583,9 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
                   <Code
                     key={f.path}
                     file={f}
+                    lspWorkspace={auth.lsp && !storage ? id : undefined}
                     hidden={f.path !== current.path}
+                    jump={jump?.path === f.path ? jump : undefined}
                     edit={(value) =>
                       setTabs((old) =>
                         old.map((tab) => (tab.path === f.path ? { ...tab, value } : tab)),
@@ -562,7 +621,13 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
           {!editor && (
             <div className="tool-pane">
               <Suspense fallback={<Loading />}>
-                {tool === 'ai' && (
+                {tool === 'ai' && auth.demo && (
+                  <div className="empty">
+                    <Sparkles />
+                    <p>{t.demoAI}</p>
+                  </div>
+                )}
+                {tool === 'ai' && !auth.demo && (
                   <Intelligence
                     workspaceId={id}
                     csrf={auth.csrf}
@@ -595,6 +660,16 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
           )}
         </div>
       </div>
+      {review && current?.conflict && (
+        <Review
+          id={id}
+          csrf={auth.csrf}
+          draft={current}
+          paths={tabs.map((tab) => tab.path)}
+          resolve={resolve}
+          close={() => setReview(false)}
+        />
+      )}
       {switcher && (
         <Dialog title={t.workspaceSwitch} onClose={() => setSwitcher(false)}>
           <div className="stack">
@@ -604,6 +679,7 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
                 <button
                   key={w.id}
                   onClick={() => {
+                    if (!canLeave()) return
                     setSwitcher(false)
                     open(w)
                   }}
@@ -616,7 +692,7 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
             <button
               className="secondary"
               onClick={() => {
-                location.hash = 'workspaces'
+                if (canLeave()) location.hash = 'workspaces'
               }}
             >
               {t.all}
@@ -627,7 +703,7 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
       {palette && (
         <Palette
           id={id}
-          open={openFile}
+          open={(path, match) => openFile(path, false, match)}
           close={() => setPalette(false)}
           commands={{
             [t.addFile]: add,

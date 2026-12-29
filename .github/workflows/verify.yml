@@ -45,12 +45,16 @@ jobs:
           docker compose -f infrastructure/compose/compose.yaml up -d --wait
           export TEST_DATABASE_URL="postgresql://devora:$POSTGRES_PASSWORD@127.0.0.1:55432/devora"
           pnpm exec vitest run tests/core.test.ts
+          bash scripts/backup-drill.sh
       - run: pnpm build
       - run: pnpm --filter @devora/mobile run export --max-workers 2
       - name: Chromium workflows and accessibility
         run: |
           pnpm exec playwright install --with-deps chromium
           pnpm e2e
+          pnpm build:demo
+          pnpm test:demo
+          git diff --exit-code
       - name: Compute unit, build and trusted Docker integration
         working-directory: services/compute
         run: |
@@ -58,3 +62,24 @@ jobs:
           go build ./...
           make test
           make test-integration
+
+      - name: Exercise the trusted node through Core and Studio
+        env:
+          COMPUTE_MODE: trusted-local
+          RUNTIME: docker
+          ENABLE_LSP: 'true'
+          DEVORA_E2E_DOCKER: '1'
+          CAPACITY_CORES: '1'
+          CAPACITY_MB: '2048'
+          CAPACITY_PIDS: '128'
+        run: |
+          set -euo pipefail
+          export COMPUTE_TOKEN="$(openssl rand -hex 32)"
+          export DEVORA_E2E_DATA_DIR="$RUNNER_TEMP/docker-browser"
+          (cd services/compute && go build -o "$RUNNER_TEMP/compute" ./cmd/compute)
+          "$RUNNER_TEMP/compute" &
+          node_pid=$!
+          trap 'kill "$node_pid" || true' EXIT
+          curl --fail --silent --show-error --retry 5 --retry-connrefused http://127.0.0.1:7070/health
+          pnpm test:compute
+          pnpm e2e apps/web/e2e/compute.spec.ts

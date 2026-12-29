@@ -101,6 +101,7 @@ func interactive(t *testing.T, d runtime.Engine, id string) {
 	defer srv.Close()
 	endpoint := srv.URL + "/v1/workspaces/" + id
 	header := http.Header{"Authorization": {"Bearer " + token}}
+	testLanguage(t, endpoint, header)
 	check := func(path string) string {
 		req, _ := http.NewRequest("GET", endpoint+path, nil)
 		req.Header = header.Clone()

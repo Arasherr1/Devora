@@ -25,13 +25,14 @@ type ExplorerProps = {
   refresh: number
   changed: (path?: string) => void
   dirty: (path: string) => boolean
+  openRevision: (path: string) => string | undefined
   report: (error: string) => void
   root: FileEntry[]
   newFile: boolean
   finish: () => void
 }
 type Mutation = 'create' | 'mkdir' | 'copy' | 'rename' | 'delete'
-type Menu = { entry: FileEntry; action?: Mutation }
+type Menu = { entry: FileEntry; action?: Mutation; revision?: string }
 const labels = {
   create: t.addFile,
   mkdir: t.addFolder,
@@ -159,6 +160,7 @@ export function Files({
   refresh,
   changed,
   dirty,
+  openRevision,
   report,
   root,
   newFile,
@@ -199,7 +201,11 @@ export function Files({
       if (action === 'create') await create(path)
       else {
         if (!creating && dirty(entry.path)) throw new Error(t.saveBeforeMove)
-        const revision = folder ? undefined : (await getSource(id, entry.path)).revision
+        // Pin an open file to what the user actually saw before confirming a
+        // destructive action, even if polling refreshed the tab in the meantime.
+        const revision = folder
+          ? undefined
+          : (menu?.revision ?? (await getSource(id, entry.path)).revision)
         await api(workspacePath(id) + '/files', {
           csrf,
           body: {
@@ -275,7 +281,7 @@ export function Files({
           open={open}
           active={active}
           refresh={refresh}
-          menu={(entry) => setMenu({ entry })}
+          menu={(entry) => setMenu({ entry, revision: openRevision(entry.path) })}
         />
       </div>
       {menu && (
@@ -329,11 +335,11 @@ export function Files({
                   </button>
                 </>
               )}
-              <button onClick={() => setMenu({ entry, action: 'rename' })}>
+              <button onClick={() => setMenu({ ...menu, action: 'rename' })}>
                 <FolderInput />
                 {t.move}
               </button>
-              <button onClick={() => setMenu({ entry, action: 'copy' })}>
+              <button onClick={() => setMenu({ ...menu, action: 'copy' })}>
                 <Copy />
                 {t.copy}
               </button>
@@ -343,7 +349,7 @@ export function Files({
                   {t.download}
                 </button>
               )}
-              <button className="danger" onClick={() => setMenu({ entry, action: 'delete' })}>
+              <button className="danger" onClick={() => setMenu({ ...menu, action: 'delete' })}>
                 <Trash2 />
                 {folder ? t.deleteFolder : t.deleteFile}
               </button>
@@ -363,7 +369,7 @@ export function Palette({
   commands,
 }: {
   id: string
-  open: (path: string) => void
+  open: (path: string, match?: { line: number; query: string }) => void
   close: () => void
   commands: Record<string, () => void>
 }) {
@@ -472,7 +478,7 @@ export function Palette({
                   key={m.path + ':' + m.line}
                   onClick={() => {
                     close()
-                    open(m.path)
+                    open(m.path, { line: m.line, query: query.trim() })
                   }}
                 >
                   <span className="truncate">

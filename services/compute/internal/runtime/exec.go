@@ -183,3 +183,13 @@ func (d *Docker) Forward(ctx context.Context, id string, port int) (net.Conn, er
 	}
 	return d.attach(ctx, id, false, helper, "forward", strconv.Itoa(port))
 }
+
+// Language executes a fixed, image-owned server. No package lookup or command
+// resolution is performed against the workspace. Bound process lifetime even
+// if a client disconnects while the language service is still computing.
+func (d *Docker) Language(ctx context.Context, id, language string) (net.Conn, error) {
+	if language != "typescript" && language != "javascript" {
+		return nil, ErrInvalid
+	}
+	return d.attach(ctx, id, false, "/usr/bin/timeout", "--kill-after=5s", "2h", "/usr/local/bin/node", "--max-old-space-size=256", "/opt/devora/main.mts", language)
+}

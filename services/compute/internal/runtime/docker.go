@@ -116,8 +116,8 @@ func (d *Docker) Status(ctx context.Context, id string) (Workspace, error) {
 	var item struct {
 		HostConfig hostConfig
 		Config     struct {
-			Labels map[string]string
-			Image  string
+			Labels                  map[string]string
+			Image, User, WorkingDir string
 		}
 		State struct {
 			Running bool
@@ -126,6 +126,9 @@ func (d *Docker) Status(ctx context.Context, id string) (Workspace, error) {
 	}
 	if err := d.request(ctx, "GET", "/containers/"+name(id)+"/json", nil, &item); err != nil {
 		return Workspace{}, err
+	}
+	if item.Config.User != "1000:1000" || item.Config.WorkingDir != "/workspace" {
+		return Workspace{}, ErrConflict
 	}
 	profile := item.Config.Labels[profileLabel]
 	if item.Config.Labels[label] != id || item.Config.Labels[modeLabel] != d.cfg.Mode || !d.compatible(item.HostConfig, id, profile) || Profiles[profile].CPU == 0 || item.Config.Image != d.cfg.Image {
@@ -290,6 +293,15 @@ func (d *Docker) Change(ctx context.Context, id, action, profile string) (Worksp
 			}
 			if err != nil {
 				return Workspace{}, err
+			}
+			// Inspect the daemon's effective configuration before the first process
+			// starts. Do not run a container whose recorded settings differ from policy.
+			created, err := d.Status(ctx, id)
+			if err != nil {
+				return Workspace{}, err
+			}
+			if created.Profile != profile || created.Running {
+				return Workspace{}, ErrConflict
 			}
 		}
 		err = d.request(ctx, "POST", path+"/start", nil, nil)

@@ -47,17 +47,27 @@ func (d *Docker) Check(ctx context.Context) error {
 }
 
 type hostConfig struct {
-	Runtime, NetworkMode        string
-	Privileged, ReadonlyRootfs  bool
-	CapDrop, SecurityOpt, Binds []string
-	PidsLimit, Memory, NanoCpus int64
-	Mounts                      []struct{ Type, Source, Target string }
+	Runtime, NetworkMode, PidMode, UsernsMode, IpcMode, UTSMode                   string
+	Privileged, ReadonlyRootfs, PublishAllPorts                                   bool
+	CapDrop, CapAdd, SecurityOpt, Binds, VolumesFrom, DeviceCgroupRules, GroupAdd []string
+	Devices, DeviceRequests                                                       []struct{}
+	PortBindings                                                                  map[string]any
+	Tmpfs                                                                         map[string]string
+	PidsLimit, Memory, MemorySwap, NanoCpus                                       int64
+	Mounts                                                                        []struct{ Type, Source, Target string }
 }
 
 // Refuse stale containers when the selected security boundary changes.
 func (d *Docker) compatible(h hostConfig, id, profile string) bool {
-	if h.NetworkMode != d.cfg.Network || h.Privileged || !h.ReadonlyRootfs || !slices.Contains(h.CapDrop, "ALL") ||
-		!slices.Contains(h.SecurityOpt, "no-new-privileges:true") || len(h.Binds) > 0 || len(h.Mounts) != 1 {
+	if h.NetworkMode != d.cfg.Network || h.Privileged || !h.ReadonlyRootfs ||
+		!slices.Equal(h.CapDrop, []string{"ALL"}) || len(h.CapAdd) != 0 ||
+		!slices.Equal(h.SecurityOpt, []string{"no-new-privileges:true"}) ||
+		len(h.Binds) != 0 || len(h.VolumesFrom) != 0 || len(h.Mounts) != 1 ||
+		len(h.Devices) != 0 || len(h.DeviceRequests) != 0 || len(h.DeviceCgroupRules) != 0 ||
+		h.PublishAllPorts || len(h.PortBindings) != 0 || len(h.GroupAdd) != 0 ||
+		h.PidMode != "" || h.UsernsMode != "" || h.UTSMode != "" ||
+		(h.IpcMode != "" && h.IpcMode != "private") ||
+		len(h.Tmpfs) != 1 || h.Tmpfs["/tmp"] != "rw,nosuid,nodev,noexec,size=128m,mode=1777" {
 		return false
 	}
 	m := h.Mounts[0]
@@ -66,7 +76,7 @@ func (d *Docker) compatible(h hostConfig, id, profile string) bool {
 	}
 	if d.cfg.Mode == GVisor {
 		r := Profiles[profile]
-		return h.Runtime == "runsc" && h.PidsLimit == int64(r.PIDs) && h.Memory == int64(r.MemoryMiB)<<20 && h.NanoCpus == int64(r.CPU)*1e9
+		return h.Runtime == "runsc" && h.MemorySwap == h.Memory && h.PidsLimit == int64(r.PIDs) && h.Memory == int64(r.MemoryMiB)<<20 && h.NanoCpus == int64(r.CPU)*1e9
 	}
 	return true
 }

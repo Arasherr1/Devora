@@ -25,6 +25,17 @@ if (process.env.DEVORA_E2E_DOCKER === '1') {
     const editor = page.locator('.doc:not([hidden]) .cm-content')
     try {
       await expect(editor).toContainText('Hello, Devora!', { timeout: 95000 })
+      if (process.env.ENABLE_LSP === 'true') {
+        await editor.click()
+        await page.keyboard.press('Control+a')
+        await page.keyboard.insertText("const label = 'device'\nlabel.toUpper")
+        await expect(editor.locator('.cm-lintRange-error').first()).toBeVisible({ timeout: 30000 })
+        await page.keyboard.press('Control+Space')
+        await expect(
+          page.locator('.cm-completionLabel').filter({ hasText: 'toUpperCase' }).first(),
+        ).toBeVisible({ timeout: 15000 })
+        await page.keyboard.press('Escape')
+      }
       await editor.click()
       await page.keyboard.press('Control+a')
       await page.keyboard.insertText(

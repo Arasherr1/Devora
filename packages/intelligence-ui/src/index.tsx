@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import type { Overview, Task, NewTask, Intent, Mode } from '@devora/intelligence/contract'
 import { copy as t } from './copy'
+import { ContextPicker } from './ContextPicker'
+import { follow, message, request } from './request'
 import './intelligence.css'
 
 interface Props {
@@ -9,18 +11,6 @@ interface Props {
   filePath?: string | null
   csrf: string
   onFileChanged?: (path: string) => void
-}
-
-async function request(url: string, options: RequestInit = {}) {
-  const r = await fetch(url, { ...options, cache: 'no-store', credentials: 'same-origin' })
-  if (!r.ok) {
-    if (r.status === 401) window.dispatchEvent(new Event('devora:expired'))
-    throw new Error((await r.json().catch(() => null))?.error ?? t.network)
-  }
-  return r
-}
-function message(error: unknown) {
-  return error instanceof TypeError ? t.network : error instanceof Error ? error.message : t.network
 }
 
 function active(task?: Task) {
@@ -90,9 +80,15 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
   const [intent, setIntent] = useState<Intent>('chat')
   const [prompt, setPrompt] = useState('')
   const [task, setTask] = useState<Task>()
+  const [files, setFiles] = useState<string[]>()
+  const [picker, setPicker] = useState(false)
+  const [reviews, setReviews] = useState<Task[]>([])
+  const [batching, setBatching] = useState(false)
+  const queue = useRef<AbortController | null>(null)
+  const selected = files ?? (filePath ? [filePath] : [])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [confirm, setConfirm] = useState(false)
+  const [confirm, setConfirm] = useState<'restore' | 'forget' | null>(null)
   const load = useCallback(async () => {
     const data = (await (await request(base)).json()) as Overview
     setOverview(data)
@@ -100,51 +96,35 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
 
   useEffect(() => {
     void load().catch((e) => setError(message(e)))
+    return () => queue.current?.abort()
   }, [load])
   const streaming = active(task)
+  const receive = useCallback((next: Task) => {
+    setTask((current) =>
+      current?.id === next.id && next.activity.length >= current.activity.length ? next : current,
+    )
+  }, [])
   useEffect(() => {
-    if (!streaming || !task?.id) return
+    if (!streaming || batching || !task?.id) return
     const controller = new AbortController()
     const { signal } = controller
-    const path = base + '/' + task.id
-    async function follow() {
-      const response = await request(path + '/events', { signal })
-      const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader()
-      let buffer = ''
-      if (reader) {
-        while (!signal.aborted) {
-          const { done, value } = await reader.read()
-          if (done) break
-          buffer += value
-          const lines = buffer.split('\n')
-          buffer = lines.pop()!
-          for (const line of lines)
-            if (line.trim()) {
-              const next = JSON.parse(line) as Task
-              setTask((current) =>
-                current?.id === next.id && next.activity.length >= current.activity.length
-                  ? next
-                  : current,
-              )
-            }
-        }
-      }
-      if (!signal.aborted) setTask(await (await request(path, { signal })).json())
-    }
-    void follow().catch((e) => {
+    void follow(base + '/' + task.id, signal, receive).catch((e) => {
       if (!signal.aborted) setError(message(e))
     })
     return () => controller.abort()
-  }, [streaming, base, task?.id])
+  }, [streaming, batching, base, task?.id, receive])
 
   useEffect(() => {
-    if (task && !streaming) void load().catch((e) => setError(message(e)))
-  }, [task, load, streaming])
+    if (task && !streaming && !batching) {
+      setReviews((old) => old.map((row) => (row.id === task.id ? task : row)))
+      void load().catch((e) => setError(message(e)))
+    }
+  }, [task, load, streaming, batching])
 
   async function run(fn: () => Promise<void>) {
     setBusy(true)
     setError('')
-    setConfirm(false)
+    setConfirm(null)
     try {
       await fn()
     } catch (e) {
@@ -155,23 +135,74 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
   }
   function open(id: string) {
     setError('')
-    setConfirm(false)
+    setConfirm(null)
     if (!id) {
       setTask(undefined)
+      setReviews([])
       setPrompt('')
       return
     }
     void run(async () => setTask(await (await request(base + '/' + id)).json()))
   }
-  async function send(body: NewTask) {
+  async function submit(body: NewTask, offlineOnly: boolean) {
+    const result = await request(base, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify({ ...body, offlineOnly: offlineOnly || undefined }),
+    })
+    return (await result.json()) as Task
+  }
+  async function send(body: NewTask, selection?: string[]) {
+    if (busy || queue.current) return
     await run(async () => {
-      const result = await request(base, {
-        method: 'POST',
+      setReviews([])
+      if (!selection || selection.length < 2) {
+        const item = await submit(body, mock)
+        setTask(item)
+        setPrompt('')
+        await load()
+        return
+      }
+      if (!mock || selection.length > 4) throw new Error(t.unavailable)
+      const controller = new AbortController()
+      queue.current = controller
+      setBatching(true)
+      try {
+        // Plan one file at a time. No approval, restore or retry is automatic.
+        for (const file of selection) {
+          if (controller.signal.aborted) break
+          const item = await submit({ ...body, file }, true)
+          setPrompt('')
+          setTask(item)
+          if (controller.signal.aborted) break
+          const result = await follow(base + '/' + item.id, controller.signal, receive)
+          setReviews((old) => [...old, result])
+          if (active(result)) break
+        }
+      } catch (e) {
+        if (!controller.signal.aborted) throw e
+      } finally {
+        queue.current = null
+        setBatching(false)
+      }
+    })
+  }
+  function compose(text: string) {
+    return send({ intent, mode, prompt: text, file: selected[0] }, selected)
+  }
+  function forget() {
+    if (!task || confirm !== 'forget') return
+    void run(async () => {
+      await request(base + '/' + task.id, {
+        method: 'DELETE',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ confirm: task.id }),
       })
-      setTask(await result.json())
-      setPrompt('')
+      setTask(undefined)
+      setReviews((old) => old.filter((item) => item.id !== task.id))
+      setOverview(
+        (old) => old && { ...old, tasks: old.tasks.filter((item) => item.id !== task.id) },
+      )
       await load()
     })
   }
@@ -191,8 +222,8 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
   const enabled = overview?.modes.find((m) => m.mode === mode)?.available
   const waiting = task?.state === 'awaiting_approval'
   const agent = intent === 'agent'
-  const sample = agent ? t.example : filePath ? t.summary : t.overview
-  const missing = agent && !filePath
+  const sample = agent ? t.example : selected.length ? t.summary : t.overview
+  const missing = agent && !selected.length
   return (
     <section className="di-root" aria-label={t.title}>
       <div className="di-wrap">
@@ -207,6 +238,7 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
             <option value="">{task ? t.newTask : t.history}</option>
             {overview?.tasks.map((item) => (
               <option key={item.id} value={item.id}>
+                {item.file && item.file + ' · '}
                 {item.prompt.slice(0, 56)}
               </option>
             ))}
@@ -232,6 +264,29 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
         {!overview && !error && <p role="status">{t.loading}</p>}
         {overview && (
           <>
+            {(batching || reviews.length > 0) && (
+              <div className="di-reviews" role="group" aria-label={t.results}>
+                {batching && (
+                  <div className="di-meta">
+                    <span role="status">
+                      {t.planned} · {reviews.length} / {selected.length}
+                    </span>
+                    <button onClick={() => queue.current?.abort()}>{t.stopQueue}</button>
+                  </div>
+                )}
+                {reviews.map((row) => (
+                  <button
+                    key={row.id}
+                    disabled={busy}
+                    aria-pressed={task?.id === row.id}
+                    onClick={() => open(row.id)}
+                  >
+                    <span dir="ltr">{row.file}</span>
+                    <span>{t.state[row.state]}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="di-body">
               {task ? (
                 <Reply task={task} />
@@ -258,11 +313,7 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
                   {mock && !missing && (
                     <button
                       className="di-hint"
-                      onClick={() =>
-                        agent
-                          ? setPrompt(sample)
-                          : void send({ intent, mode, prompt: sample, file: filePath ?? undefined })
-                      }
+                      onClick={() => (agent ? setPrompt(sample) : void compose(sample))}
                       disabled={busy || !enabled}
                     >
                       {sample}
@@ -271,7 +322,7 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
                 </div>
               )}
             </div>
-            {task && (
+            {task && !batching && (
               <div className="di-actions">
                 {waiting && (
                   <>
@@ -293,10 +344,11 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
                   </button>
                 )}
                 {task.canRestore &&
-                  (confirm ? (
+                  confirm !== 'forget' &&
+                  (confirm === 'restore' ? (
                     <>
                       <span>{t.confirm}</span>
-                      <button disabled={busy} onClick={() => setConfirm(false)}>
+                      <button disabled={busy} onClick={() => setConfirm(null)}>
                         {t.no}
                       </button>
                       <button disabled={busy} onClick={() => action('restore')}>
@@ -304,11 +356,29 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
                       </button>
                     </>
                   ) : (
-                    <button disabled={busy} onClick={() => setConfirm(true)}>
+                    <button disabled={busy} onClick={() => setConfirm('restore')}>
                       {t.restore}
                     </button>
                   ))}
-                {(task.state === 'failed' || task.state === 'cancelled') && (
+                {!streaming &&
+                  !waiting &&
+                  confirm !== 'restore' &&
+                  (confirm === 'forget' ? (
+                    <>
+                      <span>{t.confirmForget}</span>
+                      <button disabled={busy} onClick={() => setConfirm(null)}>
+                        {t.no}
+                      </button>
+                      <button disabled={busy} onClick={forget}>
+                        {t.delete}
+                      </button>
+                    </>
+                  ) : (
+                    <button disabled={busy} onClick={() => setConfirm('forget')}>
+                      {t.forget}
+                    </button>
+                  ))}
+                {!confirm && (task.state === 'failed' || task.state === 'cancelled') && (
                   <button
                     disabled={busy}
                     onClick={() =>
@@ -323,19 +393,18 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
                     {t.retry}
                   </button>
                 )}
-                {!streaming && !waiting && (
+                {!confirm && !streaming && !waiting && (
                   <button disabled={busy} onClick={() => open('')}>
                     {t.newTask}
                   </button>
                 )}
               </div>
             )}
-            {!waiting && !streaming && (
+            {!confirm && !waiting && !streaming && !batching && (
               <form
                 onSubmit={(event) => {
                   event.preventDefault()
-                  if (!busy && enabled && !missing && prompt.trim())
-                    void send({ intent, mode, prompt, file: filePath ?? undefined })
+                  if (!busy && enabled && !missing && prompt.trim()) void compose(prompt)
                 }}
               >
                 <div className="di-tools">
@@ -365,9 +434,25 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
                   </select>
                 </div>
                 <div className="di-composer">
-                  <span className="di-file" dir="ltr">
-                    {t.context} · {filePath || t.root}
-                  </span>
+                  <div className="di-file">
+                    <span dir="ltr">
+                      {t.context} · {selected.join(' · ') || t.root}
+                    </span>
+                    <button type="button" disabled={busy} onClick={() => setPicker(true)}>
+                      {t.selectFiles}
+                    </button>
+                  </div>
+                  {picker && (
+                    <ContextPicker
+                      base={base}
+                      selection={selected}
+                      multiple={mock}
+                      onClose={(next) => {
+                        if (next) setFiles(next)
+                        setPicker(false)
+                      }}
+                    />
+                  )}
                   <textarea
                     aria-label={t.ask}
                     rows={2}
@@ -387,6 +472,7 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
                     {busy ? t.loading : t.submit}
                   </button>
                 </div>
+                {selected.length > 1 && <small>{t.batchHint}</small>}
                 <small>{t.privacy}</small>
               </form>
             )}

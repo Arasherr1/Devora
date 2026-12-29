@@ -29,3 +29,21 @@ GitHub reported PR 4 already merged on resumption. Its final CI run 52560240212 
 ### Phases 2, 3, 6 and 11
 
 Migration 003 rotates per-run grants. Queue admission now accounts for persistent logical storage and rejects impossible profiles and mismatched request replays. Account shows owner-scoped usage. Admin monitoring exposes storage reservations and latency buckets. Fixed offset propagation for context browsing. Real local PostgreSQL 17 passed both migration passes and all six Core scenarios twice, including revoked previews after resume, cross-user denial, idle suspension, directory pagination and storage reservation. The concurrent embedded suite exceeded its startup timeout under CPU contention. Rechecking sequentially. No claim of physical Docker quota enforcement.
+
+### Phase 13 · PostgreSQL recovery drill
+
+At ae1c4d8, admission and metering reached the development branch. Added scripts/backup.sh, scripts/restore.sh and scripts/backup-drill.sh plus docs/operations/recovery.md. A local PostgreSQL 17.12 Compose run took about 23 seconds. Fresh isolated restore preserved owner and file revisions, Unicode file content and suspension. It drained the scheduler, removed sessions, rejected truncated data and an unexpected signer, and cleaned up the drill databases. Verified the migration ledger separately. Docker volume recovery, real key custody and off-host durability remain release gates.
+
+### Phases 7 and 8 · reviewed context
+
+After 2ab472e, added bounded context selection, nested additive .gitignore and .devoraignore exclusions, renewed authorization before reading or writing, and per-file review, rejection and checkpoint controls. The 375 × 810 Chromium scenario passed with two real stored files, a third excluded by policy, separate decisions, a verified restore and an axe review. Inference remains the explicitly enabled offline fixture. A batch is a list of independently authorized edits and has no atomic multi-file guarantee. There is no external model validation.
+
+### Phases 4, 6 and 10 · workspace language tools
+
+Following d805fdc, added a single-document JavaScript and TypeScript language service within trusted Docker, strict per-run WebSocket checks, stale diagnostic filtering and bounded completions. Reviewed stale drafts, deletion recovery, Markdown and project search in a mobile editor. Five editor unit cases and three 360 × 740 Chromium scenarios passed. The Go race suite, vet, build, LSP checks and Docker integration passed. The local VFS daemon could not afford the full Debian image, so a temporary pinned Node 24 Bookworm Slim build with Git, Python and the same helper and compiler was used for these local Docker tests. CI must test the checked-in image separately.
+
+The authenticated API exercise passed cross-account and origin denials, language diagnostics and completions, Git commit and diff, a PTY command, forwarded HTTP, offline agent review, suspension, denied preview and resumed files. No external clone, paid call or private inference. This host lacks KVM and verified per-container memory and process controls. Do not use it for untrusted work.
+
+### Integrated checks at 8693232
+
+Sequential Vitest passed 38 tests across 7 files. Chromium passed 6 storage-backed workflows in one run, including mobile conflict review, deleted-file recovery, inert Markdown, two-file agent decisions, static preview and desktop draft recovery. The initial parallel run exceeded the Intelligence database setup timeout on a busy two-core host. Limited concurrent Vitest workers to one and kept all assertions and checks. Adding CI coverage for the signed backup drill, demo request isolation and full trusted-node workflow. The canonical Docker image and the new CI steps still need remote validation.

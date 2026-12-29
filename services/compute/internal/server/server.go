@@ -23,6 +23,7 @@ type node struct {
 	engine    runtime.Engine
 	token     string
 	sessions  terminals
+	languages languageSlots
 	mutations [64]sync.Mutex
 	slots     chan struct{}
 	imports   chan struct{}
@@ -52,6 +53,7 @@ func New(engine runtime.Engine, token string) (http.Handler, error) {
 	mux.HandleFunc("POST "+base+"/git", n.files)
 	mux.HandleFunc("POST "+base+"/import", n.importArchive)
 	mux.HandleFunc("GET "+base+"/terminal", n.terminal)
+	mux.HandleFunc("GET "+base+"/lsp", n.language)
 	mux.HandleFunc(base+"/preview/{port}/{path...}", n.preview)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -112,7 +114,7 @@ func decode(r *http.Request, out any) bool {
 func (n *node) capabilities(w http.ResponseWriter, r *http.Request) {
 	cap, err := n.engine.Capacity(r.Context())
 	reply(w, p.Success(map[string]any{"version": "v1", "runtime": n.engine.Mode(), "capacity": cap, "profiles": runtime.Profiles,
-		"features": []string{"terminal", "files", "git", "preview", "filesystemPersistence"}}), err)
+		"features": []string{"terminal", "files", "git", "preview", "filesystemPersistence", "lsp.typescript", "lsp.javascript"}}), err)
 }
 
 func (n *node) status(w http.ResponseWriter, r *http.Request) {

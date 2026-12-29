@@ -2,3 +2,10 @@
 !.build
 .build/*
 !.build/workspace
+!.build/node_modules
+.build/node_modules/*
+!.build/node_modules/typescript
+!lsp
+lsp/*
+!lsp/service.mts
+!lsp/main.mts
