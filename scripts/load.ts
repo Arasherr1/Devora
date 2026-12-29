@@ -76,16 +76,14 @@ try {
   const running = spaces.flatMap((w, i) => (assigned.rows.some((a) => w.id === a.id) ? [i] : []))
   await Promise.all(running.map((i) => call(i, '/' + spaces[i].id + '/files?path=index.html')))
   const ai = await Promise.all(
-    running
-      .slice(0, 15)
-      .map((i) =>
-        call(i, '/' + spaces[i].id + '/intelligence', {
-          mode: 'auto',
-          intent: 'chat',
-          prompt: 'Summary',
-          file: 'index.html',
-        }),
-      ),
+    running.slice(0, 15).map((i) =>
+      call(i, '/' + spaces[i].id + '/intelligence', {
+        mode: 'auto',
+        intent: 'chat',
+        prompt: 'Summary',
+        file: 'index.html',
+      }),
+    ),
   )
   assert.equal(failures, 0)
   const accepted = ai.filter((s) => s === 202).length
