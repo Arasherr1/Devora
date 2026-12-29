@@ -13,3 +13,4 @@ playwright-report/
 test-results/
 .expo/
 .DS_Store
+.test-db-*/

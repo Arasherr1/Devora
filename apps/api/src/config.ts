@@ -14,6 +14,7 @@ const schema = z.object({
   ENABLE_LOCAL_AUTH: flag,
   ENABLE_MOCK_AI: flag,
   ENABLE_PREVIEW: flag,
+  LOCAL_PREVIEW_PORT: z.coerce.number().int().min(1024).max(65535).default(4200),
   RUNTIME: z.enum(['storage', 'docker']).default('storage'),
   COMPUTE_TOKEN: z.string().min(32).optional(),
   GITHUB_CLIENT_ID: z.string().min(1).optional(),
