@@ -1,0 +1,251 @@
+.di-root {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  overflow: auto;
+  background: var(--bg);
+  color: var(--text);
+  scrollbar-gutter: stable;
+}
+.di-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(100%, 760px);
+  min-height: 100%;
+  padding: clamp(12px, 3vh, 28px) clamp(14px, 3vw, 30px);
+  margin-inline: auto;
+}
+.di-root button,
+.di-root select {
+  font-size: 13px;
+  min-height: 42px;
+  padding: 6px 12px;
+}
+.di-root select {
+  appearance: auto;
+  width: auto;
+  border-color: var(--line);
+  background: var(--panel);
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+.di-bar,
+.di-tools,
+.di-meta,
+.di-actions,
+.di-segment {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.di-bar select {
+  max-width: 54%;
+}
+.di-tools select {
+  max-width: 42%;
+}
+.di-meta,
+.di-actions {
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.di-badge {
+  color: var(--accent);
+  background: var(--tint);
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  font-weight: 550;
+}
+.di-actions {
+  justify-content: flex-end;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.di-actions button {
+  background: var(--raised);
+  color: var(--text);
+}
+.di-root button.di-primary {
+  background: var(--primary);
+  color: white;
+  font-weight: 600;
+}
+.di-root button.di-primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+.di-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.di-empty {
+  width: min(100%, 380px);
+  margin: auto;
+  padding-block: clamp(12px, 5vh, 56px);
+  text-align: center;
+}
+.di-empty svg,
+.di-highlight {
+  color: var(--accent);
+}
+.di-empty h3 {
+  font-size: clamp(20px, 3vw, 26px);
+  text-transform: none;
+  letter-spacing: -0.03em;
+  line-height: 1.25;
+  color: var(--text);
+  margin-block: 10px;
+}
+.di-empty p {
+  color: var(--muted);
+  font-size: 14px;
+}
+.di-root button.di-hint {
+  display: inline-flex;
+  color: var(--accent);
+  margin-top: 18px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+}
+.di-reply {
+  overflow-wrap: anywhere;
+}
+.di-user {
+  color: var(--text);
+  background: var(--raised);
+  white-space: pre-wrap;
+  margin: 16px 0 20px;
+  width: fit-content;
+  max-width: 94%;
+  margin-inline-start: auto;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+}
+.di-output p,
+.di-output ul,
+.di-output pre {
+  margin: 10px 0;
+  color: var(--text);
+}
+.di-reply pre {
+  overflow: auto;
+  padding: 12px;
+  color: var(--text);
+  background: var(--panel);
+  font: 13px/1.7 var(--mono);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  max-height: 40vh;
+}
+.di-diff span {
+  display: block;
+  min-width: max-content;
+}
+.di-ins {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 8%, transparent);
+}
+.di-del {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+.di-reply details {
+  font-size: 13px;
+  color: var(--muted);
+}
+.di-reply summary {
+  padding-block: 12px;
+  cursor: pointer;
+}
+.di-reply ol {
+  margin: 0;
+  padding-inline-start: 24px;
+}
+.di-reply li {
+  margin-bottom: 6px;
+}
+.di-reply li::marker {
+  color: var(--accent);
+}
+.di-error {
+  color: var(--danger);
+  font-size: 13px;
+}
+.di-segment {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 2px;
+  gap: 2px;
+}
+.di-segment button {
+  color: var(--muted);
+}
+.di-segment button[aria-pressed='true'] {
+  color: var(--text);
+  background: var(--raised);
+}
+.di-composer {
+  display: grid;
+  align-items: end;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  margin: 10px 0 6px;
+  padding: 12px;
+  background: var(--panel);
+}
+.di-file {
+  grid-column: 1 / -1;
+  color: var(--accent);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.di-composer:focus-within {
+  outline: var(--focus);
+}
+.di-composer textarea {
+  width: 100%;
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 16px;
+  resize: vertical;
+  min-height: 44px;
+}
+.di-composer textarea:focus {
+  outline: none;
+}
+.di-composer textarea::placeholder {
+  color: var(--muted);
+}
+.di-root small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.4;
+}
+@media (pointer: coarse) {
+  .di-root select,
+  .di-root button {
+    min-height: 44px;
+  }
+}
+@media (max-height: 500px) {
+  .di-empty svg {
+    display: none;
+  }
+  .di-empty {
+    padding-block: 0;
+  }
+  .di-wrap {
+    gap: 8px;
+  }
+}

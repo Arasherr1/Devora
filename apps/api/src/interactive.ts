@@ -1,0 +1,216 @@
+import type { FastifyInstance } from 'fastify'
+import { WebSocket, WebSocketServer } from 'ws'
+import { createServer } from 'node:http'
+import { extname } from 'node:path'
+import { z } from 'zod'
+import { active, token, audit } from './auth.ts'
+import { type Config, Fault } from './config.ts'
+import type { Database } from './db.ts'
+import type { Cloud } from './cloud.ts'
+import { computeUrl, type Runtime } from './runtime.ts'
+
+type Grant = { user: string; session: string; id: string; port: number; expires: number }
+const mime: Record<string, string> = {
+  '.html': 'text/html',
+  '.css': 'text/css',
+  '.js': 'text/javascript',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json',
+}
+const params = z.object({ id: z.uuid() })
+function bridge(socket: WebSocket, target: string, cfg: Config, check: () => Promise<boolean>) {
+  const backend = new WebSocket(target, {
+    headers: { Authorization: 'Bearer ' + cfg.COMPUTE_TOKEN },
+    handshakeTimeout: 15000,
+    maxPayload: target.includes('/lsp?') ? 1048576 : 262144,
+    perMessageDeflate: false,
+  })
+  const close = () => {
+    clearInterval(timer)
+    socket.close()
+    backend.close()
+  }
+  const timer = setInterval(
+    () =>
+      void check()
+        .then((ok) => {
+          if (!ok) close()
+        })
+        .catch(close),
+    5000,
+  )
+  const send = (to: WebSocket, data: Buffer, binary: boolean) => {
+    if (
+      (data.byteLength > 65536 && to === backend && !target.includes('/lsp?')) ||
+      to.readyState !== WebSocket.OPEN ||
+      to.bufferedAmount > 524288
+    )
+      return close()
+    to.send(data, { binary })
+  }
+  socket.pause()
+  backend.once('open', () => socket.resume())
+  socket.on('message', (msg: Buffer, binary) => send(backend, msg, binary))
+  backend.on('message', (msg: Buffer, binary) => send(socket, msg, binary))
+  for (const s of [backend, socket]) {
+    s.once('close', close)
+    s.on('error', close)
+  }
+}
+export function interactive(
+  app: FastifyInstance,
+  cfg: Config,
+  db: Database,
+  manager: Cloud,
+  rt: Runtime,
+) {
+  const hostPort = '127.0.0.1:' + cfg.LOCAL_PREVIEW_PORT
+  const preview = 'http://' + hostPort
+  const valid = async (g: Grant) => {
+    if (g.expires <= Date.now() || !(await active(db, g.session, g.user))) return false
+    return !!(await manager.owned(g.user, g.id))
+  }
+  const base = '/api/v1/workspaces/:id'
+  app.get(
+    base + '/terminal',
+    {
+      websocket: true,
+      preValidation: async (req) => {
+        if (!rt.docker) throw new Fault(503, 'Terminal requires compute')
+        const { id } = params.parse(req.params)
+        z.object({ session: z.uuid() }).parse(req.query)
+        await manager.owned(req.actor.id, id)
+        await audit(db, req.actor.id, 'terminal.attached', id)
+      },
+    },
+    (socket, req) => {
+      const { id } = params.parse(req.params)
+      const { session } = z.object({ session: z.uuid() }).parse(req.query)
+      bridge(socket, computeUrl + id + '/terminal?session=' + session, cfg, () =>
+        valid({ id, session: req.actor.session, user: req.actor.id, expires: Infinity, port: 0 }),
+      )
+    },
+  )
+  const lsp = z.object({ language: z.enum(['typescript', 'javascript']) }).strict()
+  app.get(
+    base + '/lsp',
+    {
+      websocket: true,
+      preValidation: async (req) => {
+        if (!rt.docker || !cfg.ENABLE_LSP) throw new Fault(503, 'Language service is disabled')
+        const { id } = params.parse(req.params)
+        lsp.parse(req.query)
+        await manager.owned(req.actor.id, id)
+        await audit(db, req.actor.id, 'language.attached', id)
+      },
+    },
+    (socket, req) => {
+      const { id } = params.parse(req.params)
+      const { language } = lsp.parse(req.query)
+      bridge(socket, computeUrl + id + '/lsp?language=' + language, cfg, () =>
+        valid({ id, session: req.actor.session, user: req.actor.id, expires: Infinity, port: 0 }),
+      )
+    },
+  )
+  const tickets = new Map<string, Grant>()
+  app.post(base + '/preview', async (req) => {
+    const { id } = params.parse(req.params)
+    const { port } = z
+      .object({ port: z.number().int().min(1024).max(65535) })
+      .strict()
+      .parse(req.body)
+    await manager.owned(req.actor.id, id)
+    if (!cfg.ENABLE_PREVIEW) throw new Fault(503, 'Local preview is disabled')
+    for (const [key, g] of tickets) if (g.expires <= Date.now()) tickets.delete(key)
+    if (tickets.size >= 256) throw new Fault(429, 'Preview limit reached')
+    const key = token(),
+      expires = Date.now() + 600000
+    await audit(db, req.actor.id, 'preview.granted', id)
+    tickets.set(key, { user: req.actor.id, session: req.actor.session, id, port, expires })
+    return { url: preview + '/' + key + '/', expires }
+  })
+  if (!cfg.ENABLE_PREVIEW) return
+  const resolve = async (host?: string, url?: string) => {
+    if (!url || host !== hostPort || !url.startsWith('/') || url.startsWith('//')) return
+    const u = new URL(url, preview)
+    const [, key, ...parts] = u.pathname.split('/')
+    const g = tickets.get(key)
+    if (!g || !(await valid(g))) return
+    const path = parts.join('/')
+    return { path, g, target: computeUrl + g.id + '/preview/' + g.port + '/' + path + u.search }
+  }
+  const server = createServer({ maxHeaderSize: 16384, requestTimeout: 15000 }, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader(
+      'Content-Security-Policy',
+      `sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws://${hostPort}; frame-ancestors ${cfg.STUDIO_ORIGIN}; base-uri 'none'; form-action 'none'`,
+    )
+    try {
+      if (req.method !== 'GET' || req.headers['service-worker']) throw new Error()
+      const route = await resolve(req.headers.host, req.url)
+      if (!route) throw new Error()
+      if (!rt.docker) {
+        const path = decodeURIComponent(route.path) || 'index.html'
+        const file = await rt.read(route.g.id, path)
+        res.setHeader('Content-Type', (mime[extname(path)] ?? 'text/plain') + '; charset=utf-8')
+        return void res.end(file.content)
+      }
+      const response = await fetch(route.target, {
+        headers: { Authorization: 'Bearer ' + cfg.COMPUTE_TOKEN },
+        signal: AbortSignal.timeout(15000),
+        redirect: 'manual',
+      })
+      res.statusCode = response.status
+      res.setHeader(
+        'Content-Type',
+        response.headers.get('content-type') ?? 'application/octet-stream',
+      )
+      let n = 0
+      if (response.body)
+        for await (const chunk of response.body) {
+          n += chunk.byteLength
+          if (n > 4 * 1024 * 1024 || res.destroyed || res.writableLength > 524288)
+            return res.destroy()
+          res.write(chunk)
+        }
+      res.end()
+    } catch {
+      if (!res.headersSent) res.writeHead(404)
+      res.end()
+    }
+  })
+  server.maxConnections = 32
+  const sockets = new WebSocketServer({
+    noServer: true,
+    maxPayload: 65536,
+    perMessageDeflate: false,
+  })
+  server.on('upgrade', async (req, socket, head) => {
+    try {
+      if (!rt.docker || !['null', preview].includes(req.headers.origin ?? '')) throw new Error()
+      const route = await resolve(req.headers.host, req.url)
+      if (!route) throw new Error()
+      sockets.handleUpgrade(req, socket, head, (ws) =>
+        bridge(ws, route.target, cfg, () => valid(route.g)),
+      )
+    } catch {
+      socket.destroy()
+    }
+  })
+  app.addHook(
+    'onReady',
+    async () =>
+      new Promise<void>((resolve, reject) => {
+        server.once('error', reject)
+        server.listen(cfg.LOCAL_PREVIEW_PORT, '127.0.0.1', resolve)
+      }),
+  )
+  app.addHook('onClose', async () => {
+    for (const socket of sockets.clients) socket.terminate()
+    sockets.close()
+    server.closeAllConnections()
+    server.close()
+  })
+}

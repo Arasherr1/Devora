@@ -1,0 +1,25 @@
+{
+  "name": "@devora/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@devora/intelligence": "workspace:*",
+    "@devora/github": "workspace:*",
+    "@electric-sql/pglite": "^0.6.4",
+    "fastify": "^5",
+    "@fastify/cookie": "^11",
+    "@fastify/rate-limit": "^10",
+    "@fastify/websocket": "^11",
+    "pg": "^8",
+    "ws": "^8",
+    "zod": "^4",
+    "@fastify/swagger": "^9"
+  },
+  "devDependencies": {
+    "@types/pg": "^8",
+    "@types/ws": "^8"
+  }
+}

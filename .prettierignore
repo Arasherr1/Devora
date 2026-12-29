@@ -1,0 +1,8 @@
+pnpm-lock.yaml
+dist
+coverage
+.devora
+.expo
+playwright-report
+test-results
+services/compute/lsp/package-lock.json

@@ -1,0 +1,43 @@
+{
+  "name": "@devora/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@devora/intelligence-ui": "workspace:*",
+    "@codemirror/autocomplete": "^6",
+    "@codemirror/commands": "^6",
+    "@codemirror/lang-css": "^6",
+    "@codemirror/lang-html": "^6",
+    "@codemirror/lang-javascript": "^6",
+    "@codemirror/lang-json": "^6",
+    "@codemirror/lang-markdown": "^6",
+    "@codemirror/lang-python": "^6",
+    "@codemirror/language": "^6",
+    "@codemirror/lint": "^6",
+    "@codemirror/search": "^6",
+    "@codemirror/state": "^6",
+    "@codemirror/view": "^6",
+    "@fontsource-variable/inter": "^6",
+    "@fontsource-variable/jetbrains-mono": "^6",
+    "@lezer/highlight": "^1",
+    "@xterm/xterm": "^6",
+    "@xterm/addon-fit": "^0.11.0",
+    "codemirror": "^6",
+    "lucide-react": "^1",
+    "react": "^19.2.0",
+    "react-markdown": "10.1.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6",
+    "vite": "^8"
+  }
+}

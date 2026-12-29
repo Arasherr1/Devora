@@ -1,0 +1,19 @@
+{
+  "name": "@devora/intelligence-ui",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.tsx",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "react-markdown": "10.1.0"
+  },
+  "devDependencies": {
+    "@devora/intelligence": "workspace:*",
+    "@types/react": "^19.0.0"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  }
+}
