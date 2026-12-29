@@ -1,0 +1,81 @@
+package runtime
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+)
+
+func local(t *testing.T) *Docker {
+	t.Helper()
+	img := os.Getenv("COMPUTE_IMAGE")
+	if img == "" {
+		img = "devora-workspace:local"
+	}
+	d, err := NewDocker(Config{Mode: "trusted-local", Socket: "/var/run/docker.sock", Image: img, Limit: Resources{1, 2048, 128}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func TestSandboxSpec(t *testing.T) {
+	d := local(t)
+	cfg := d.spec("abc", "standard")
+	host := cfg["HostConfig"].(object)
+	if cfg["User"] != "1000:1000" || host["ReadonlyRootfs"] != true || host["NetworkMode"] != "none" || host["CapDrop"].([]string)[0] != "ALL" || host["Memory"] != 4096<<20 || host["PidsLimit"] != 256 || host["NanoCpus"] != int64(2e9) {
+		t.Fatal("unexpected runtime configuration")
+	}
+	mounts := host["Mounts"].([]object)
+	if len(mounts) != 1 || mounts[0]["Type"] != "volume" || mounts[0]["Target"] != "/workspace" {
+		t.Fatal(mounts)
+	}
+	if _, err := d.Status(t.Context(), "../../unrelated"); !errors.Is(err, ErrInvalid) {
+		t.Fatal(err)
+	}
+}
+
+func TestIsolationPolicy(t *testing.T) {
+	cfg := Config{Mode: GVisor, Socket: "/var/run/docker.sock", Image: "devora-workspace:latest", Limit: Resources{2, 4096, 256}}
+	if _, err := NewDocker(cfg); err == nil {
+		t.Fatal("mutable image accepted")
+	}
+	cfg.Image = "sha256:" + strings.Repeat("a", 64)
+	cfg.Network = "devora-egress-foo"
+	if _, err := NewDocker(cfg); err == nil {
+		t.Fatal("egress accepted")
+	}
+	cfg.Network = "none"
+	d, err := NewDocker(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := d.spec("a", "standard")
+	host := spec["HostConfig"].(object)
+	if host["Runtime"] != "runsc" {
+		t.Fatal("missing hardened runtime")
+	}
+	data, _ := json.Marshal(host)
+	var h hostConfig
+	if json.Unmarshal(data, &h) != nil || !d.compatible(h, "a", "standard") {
+		t.Fatal("valid configuration rejected")
+	}
+	h.Runtime = "runc"
+	if d.compatible(h, "a", "standard") {
+		t.Fatal("accepted isolation downgrade")
+	}
+	hostInfo := capabilities{CgroupVersion: "2", MemoryLimit: true, SwapLimit: true, PidsLimit: true, CPUCfsPeriod: true, CPUCfsQuota: true}
+	if hostInfo.supportsEvaluation() == nil {
+		t.Fatal("missing runsc accepted")
+	}
+	hostInfo.Runtimes = map[string]any{"runsc": nil}
+	if err := hostInfo.supportsEvaluation(); err != nil {
+		t.Fatal(err)
+	}
+	hostInfo.PidsLimit = false
+	if hostInfo.supportsEvaluation() == nil {
+		t.Fatal("missing PID controller accepted")
+	}
+}
