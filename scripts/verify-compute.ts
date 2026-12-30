@@ -57,10 +57,27 @@ try {
   await git('stage')
   await git('commit', 'Initial source')
   const file = await call(ws + '/files?path=index.js')
+  // Extend the template's HTTP server inside the workspace. A single text
+  // frame proves the upgrade reached the fixture, not just the Core proxy.
+  const previewProbe = String.raw`
+  .once('listening', () => console.log('preview ready'))
+  .on('upgrade', (req, socket) => {
+    const accept = createHash('sha1')
+      .update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+      .digest('base64')
+    socket.on('error', () => socket.destroy())
+    socket.once('data', () => socket.end())
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n')
+    socket.write(Buffer.from([0x81, 2, 79, 75]))
+  })
+`
   await call(ws + '/files', 'PUT', {
     path: file.path,
     revision: file.revision,
-    content: file.content.replace('Hello', 'Welcome'),
+    content:
+      "import { createHash } from 'node:crypto'\n" +
+      file.content.replace('Hello', 'Welcome') +
+      previewProbe,
   })
   assert.match((await git('diff')).output, /Welcome/)
   await git('stage')
@@ -158,9 +175,34 @@ try {
   await once(socket, 'open', { signal: AbortSignal.timeout(12000) })
   socket.send(JSON.stringify({ type: 'resize', cols: 96, rows: 30 }))
   socket.send(JSON.stringify({ type: 'input', data: 'node --version && node index.js\r' }))
-  for (let i = 0; i < 80 && !/v24\./.test(output); i++) await delay(200)
+  for (let i = 0; i < 80 && !output.includes('preview ready'); i++) await delay(200)
   assert.match(output, /v24\./)
-  await delay(600)
+  assert.match(output, /preview ready/)
+  const grant = await call(ws + '/preview', 'POST', { port: 3000 })
+  assert.equal(await (await fetch(grant.url)).text(), 'Welcome, Devora!')
+  const live = new WebSocket(grant.url.replace('http:', 'ws:') + 'events', {
+    origin: 'null',
+    handshakeTimeout: 10000,
+  })
+  try {
+    const [message] = await once(live, 'message', { signal: AbortSignal.timeout(15000) })
+    assert.equal(message.toString(), 'OK')
+    assert.equal(live.readyState, WebSocket.OPEN)
+    const signal = AbortSignal.timeout(5000)
+    const [, revoked] = await Promise.all([
+      once(live, 'close', { signal }),
+      fetch(address + '/api/v1' + ws + '/preview/' + grant.id, {
+        method: 'DELETE',
+        headers,
+        signal,
+      }),
+    ])
+    assert.equal(revoked.status, 204)
+    assert.equal((await fetch(grant.url)).status, 404)
+  } finally {
+    live.terminate()
+  }
+  console.log('Revocation closed an active preview WebSocket and invalidated its HTTP URL')
   const { url } = await call(ws + '/preview', 'POST', { port: 3000 })
   const page = await fetch(url)
   assert.equal(await page.text(), 'Welcome, Devora!')

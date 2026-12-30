@@ -71,8 +71,18 @@ if (process.env.DEVORA_E2E_DOCKER === '1') {
       await button('Suspend').click()
       await expect(page.getByText('suspended', { exact: true })).toBeVisible({ timeout: 20000 })
       await button('Workspace actions · ' + name).click()
+      const read = page.waitForResponse(
+        (r) =>
+          r.request().method() === 'GET' &&
+          new URL(r.url()).searchParams.get('path') === 'index.js' &&
+          r.ok(),
+        { timeout: 95000 },
+      )
       await button('Resume').click()
       await expect(editor).toContainText('Hello from the PTY', { timeout: 95000 })
+      expect((await (await read).json()).content).toContain('Hello from the PTY')
+      await button('Back to home').click()
+      await expect(button('Workspace actions · ' + name)).toBeVisible()
       expect(errors).toEqual([])
     } finally {
       // Remove only the unique workspace belonging to this test's new local identity.

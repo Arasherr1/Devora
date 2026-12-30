@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
+  AppState,
   Image,
   Alert,
   BackHandler,
@@ -16,7 +17,16 @@ import { StatusBar } from 'expo-status-bar'
 import * as Haptics from 'expo-haptics'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { WebView } from 'react-native-webview'
-import { allowed, parseFeedback, studioOrigin, type Feedback } from './policy'
+import {
+  allowed,
+  parseFeedback,
+  parsePreview,
+  previewCapability,
+  studioOrigin,
+  type Feedback,
+  type PreviewTicket,
+} from './policy'
+import { LocalPreview } from './LocalPreview'
 import { en as t } from './copy'
 import icon from '../assets/icon.png'
 
@@ -78,12 +88,27 @@ async function vibrate(kind: Feedback) {
 }
 
 function Studio({ origin }: { origin: string }) {
+  const capability = previewCapability(
+    Platform.OS,
+    __DEV__,
+    process.env.EXPO_PUBLIC_ENABLE_LOCAL_PREVIEW,
+    origin,
+  )
+  const [preview, setPreview] = useState<PreviewTicket | null>(null)
+  const previousExpiry = useRef(0)
+  // A delayed dismissal callback must not close the next viewer.
+  const closePreview = useCallback(() => {
+    setPreview((current) => (current === preview ? null : current))
+  }, [preview])
   const ref = useRef<WebView<object>>(null)
   const canGoBack = useRef(false)
   const lastHaptic = useRef(0)
   const [frame, setFrame] = useState<Frame>('loading')
   const [blocked, setBlocked] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    if (frame !== 'ready' || blocked || !capability) closePreview()
+  }, [frame, blocked, capability, closePreview])
   const retry = useCallback(() => {
     setBlocked(false)
     canGoBack.current = false
@@ -139,11 +164,13 @@ function Studio({ origin }: { origin: string }) {
           key={attempt}
           ref={ref}
           source={{ uri: origin + '/' }}
+          applicationNameForUserAgent={capability}
           style={styles.page}
           containerStyle={styles.page}
           // WebView otherwise hands unlisted schemes to the OS before our callback.
           originWhitelist={['*']}
           onShouldStartLoadWithRequest={(request) => {
+            if (capability && request.isTopFrame !== true) return false
             if (allowed(origin, request.url)) return true
             if (request.isTopFrame !== false) setBlocked(true)
             return false
@@ -170,7 +197,22 @@ function Studio({ origin }: { origin: string }) {
           onRenderProcessGone={() => setFrame('stopped')}
           onMessage={(event) => {
             const now = Date.now()
-            if (frame !== 'ready' || now - lastHaptic.current < 250) return
+            if (frame !== 'ready' || blocked || preview) return
+            if (capability && AppState.currentState === 'active') {
+              const grant = parsePreview(
+                capability,
+                event.nativeEvent.url,
+                event.nativeEvent.data,
+                now,
+                previousExpiry.current,
+              )
+              if (grant) {
+                previousExpiry.current = grant.expires
+                setPreview((current) => current ?? grant)
+                return
+              }
+            }
+            if (now - lastHaptic.current < 250) return
             const kind = parseFeedback(origin, event.nativeEvent.url, event.nativeEvent.data)
             if (!kind) return
             lastHaptic.current = now
@@ -200,6 +242,9 @@ function Studio({ origin }: { origin: string }) {
         />
       )}
       {frame !== 'ready' && <Screen frame={frame} retry={retry} />}
+      {capability && frame === 'ready' && !blocked && preview && (
+        <LocalPreview key={preview.expires} ticket={preview} close={closePreview} />
+      )}
     </KeyboardAvoidingView>
   )
 }

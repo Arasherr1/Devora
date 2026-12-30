@@ -101,7 +101,15 @@ test('anonymous, forged session, missing CSRF, wrong origin and revoked sessions
 test('versioned API, idempotent create, tenant isolation including preview and agent, stale revisions', async () => {
   const { call, cookie, id: owner } = await account()
   const other = await account()
-  expect((await call('/openapi.json')).json().paths['/api/v1/workspaces'].post).toBeTruthy()
+  const { paths } = (await call('/openapi.json')).json()
+  expect(paths['/api/v1/workspaces'].post).toBeTruthy()
+  const spec = '/api/v1/workspaces/{id}/preview'
+  expect(paths[spec].post.responses[200].content['application/json'].schema.required).toEqual([
+    'id',
+    'url',
+    'expires',
+  ])
+  expect(paths[spec + '/{ticketId}'].delete.responses[204]).toBeDefined()
   const create = () =>
     call(
       '/workspaces',
@@ -172,6 +180,19 @@ test('versioned API, idempotent create, tenant isolation including preview and a
   ])
   expect(raced.map((r) => r.statusCode).sort()).toEqual([200, 409])
   expect((await call(ws + '/search?q=Saved')).json().matches[0].path).toBe('index.html')
+  expect((await call('/session')).json().previewPort).toBe(4211)
+  for (const port of [80, 65536]) {
+    expect((await call(ws + '/preview', 'POST', { port })).statusCode).toBe(400)
+  }
+  expect((await call(ws + '/preview/not-a-uuid', 'DELETE')).statusCode).toBe(400)
+  const grant = (await call(ws + '/preview', 'POST', { port: 3000 })).json()
+  const close = ws + '/preview/' + grant.id
+  expect((await other.call(close, 'DELETE')).statusCode).toBe(404)
+  expect((await call(close, 'DELETE', undefined, { 'x-csrf-token': '' })).statusCode).toBe(403)
+  expect((await fetch(grant.url)).status).toBe(200)
+  expect((await call(close, 'DELETE')).statusCode).toBe(204)
+  expect((await call(close, 'DELETE')).statusCode).toBe(204)
+  expect((await fetch(grant.url)).status).toBe(404)
   const preview = (await call(ws + '/preview', 'POST', { port: 3000 })).json().url
   const rendered = await fetch(preview)
   expect(await rendered.text()).toBe(write.content)
@@ -209,6 +230,11 @@ test('versioned API, idempotent create, tenant isolation including preview and a
   expect((await call(ws + '/files?path=index.html')).json().content).toBe(write.content)
   expect((await fetch(preview)).status).toBe(404)
   const fresh = (await call(ws + '/preview', 'POST', { port: 3000 })).json().url
+  const burst = await Promise.all(
+    Array.from({ length: 8 }, () => call(ws + '/preview', 'POST', { port: 3000 })),
+  )
+  expect(burst.filter((r) => r.statusCode === 200)).toHaveLength(7)
+  expect(burst.filter((r) => r.statusCode === 429)).toHaveLength(1)
   expect((await fetch(fresh)).status).toBe(200)
   await call('/logout', 'POST')
   expect((await fetch(fresh)).status).toBe(404)

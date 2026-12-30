@@ -16,8 +16,22 @@ For an approved HTTPS environment configure `EXPO_PUBLIC_STUDIO_ORIGIN` with a b
 - Only the Studio root and its hash routes are accepted for document navigation. The library origin list includes every scheme to prevent automatic OS handoff before the exact policy runs. New windows and off-origin documents are blocked. Web requests still require server-side session, CSRF and ownership checks.
 - Studio retains the HttpOnly cookie in WebView storage. No native token bridge or credentials in JavaScript, deep links or application settings. The shell disables shared and third-party cookies, file access, mixed content, geolocation, capture requests and WebView debugging.
 - A bounded version-1 haptic message carries only a selection, success or error signal. It is checked against the reported URL, limited to 128 characters and throttled to one every 250 ms. The reported URL may identify the main frame even for subframes. Do not add privileged operations to this bridge.
-- External GitHub sign-in and cross-origin preview navigation are intentionally unavailable in this shell. Use web Studio for those workflows. Before remote native sign-in, implement system-browser authorization with PKCE, verified return links, a one-use server exchange and native secure storage if refresh tokens are introduced. Preview requires a separate isolated viewer with no Studio bridge or cookies.
+- Studio blocks cross-origin navigation, including external GitHub sign-in. Use web Studio for external authorization. Before remote native sign-in, implement system-browser authorization with PKCE, verified return links, a one-use server exchange and native secure storage if refresh tokens are introduced.
 - The app does not suppress platform TLS errors or inject login tokens. Draft recovery is best effort following a WebView crash. Save regularly.
+
+## Optional local preview on the iOS simulator
+
+Use only trusted fixtures on the development Mac. Start Core and Studio with `pnpm dev`, `ENABLE_PREVIEW=true` and the default `LOCAL_PREVIEW_PORT=4200`. In another terminal start the development client with the opt-in flag.
+
+```sh
+EXPO_PUBLIC_ENABLE_LOCAL_PREVIEW=true pnpm --filter @devora/mobile start --localhost --port 8090
+```
+
+At `http://localhost:3000`, create a static workspace and select **Preview** → **Open preview**. A separate fullscreen WKWebView requests the exact loopback ticket address. **Back to Studio** dismisses the viewer. Select **Close preview and revoke access** in Studio to revoke the grant immediately. Dismissal, backgrounding and process loss do not guarantee revocation. Core enforces a ten-minute expiry, session validity and the workspace run.
+
+The Studio user agent advertises viewer support. A version-1 bridge message carries only the preview URL and Unix expiry in milliseconds alongside its type and version. The native shell validates the sending document, exact `127.0.0.1:4200` address, opaque ticket shape and lifetime. It ignores repeated or older grants. The viewer requests a fresh nonpersistent website store, disables shared cookies and provides no application message handler. It permits only the original top-level ticket URL. Subresources remain subject to the preview server's content security policy. Do not log or share ticket URLs.
+
+Android, release builds, other ports and remote origins have no native viewer. In react-native-webview 14.0.1 Android incognito mode clears process-wide cookies, including Studio's login. Use web Studio until a separate Android storage boundary is verified. The JavaScript policy tests cover the Studio message contract. Device validation must still verify WKWebView data separation, denied redirects and downloads, dismissal on background or expiry, server revocation and an uninterrupted Studio session.
 
 ## Validation
 

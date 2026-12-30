@@ -13,5 +13,5 @@ export default defineConfig({
     isMobile: true,
     hasTouch: true,
   },
-  webServer: { command: 'node scripts/serve-demo.mjs', url },
+  webServer: { command: 'node .devora/space/start.mjs', url },
 })

@@ -223,6 +223,12 @@ export const en = {
   previewFrame: 'Workspace preview',
   previewPort: 'Application port',
   openPreview: 'Open preview',
+  nativePreviewUnavailable:
+    'The separate preview viewer is unavailable here. Open this project in web Studio.',
+  nativePreviewActive:
+    'Access stays active for up to ten minutes. Close the preview to revoke it now.',
+  closePreview: 'Close preview and revoke access',
+  expiredPreview: 'This preview expired. Open a new preview to continue.',
   external: 'Open in new tab',
   previewHint: 'Start your development server, then open its port.',
   staticHint: 'Preview the index.html file in your workspace.',

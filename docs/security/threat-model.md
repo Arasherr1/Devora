@@ -15,3 +15,9 @@ Assets include source, user identity, session capabilities, installation credent
 | Persistence         | Loss or disclosure of backups and orphaned volumes                            | Encrypt off-host, inventory copies, exercise restore, reconcile deletion and retention, separate key access.                                                                   |
 
 Residual risks include local daemon access, unverified cgroup delegation, dependency updates, side channels and device storage compromise. Required mitigations in this table are not an attestation. Check the release evidence before enabling any environment.
+
+### Preview-specific checks
+
+Local preview URLs are bearer capabilities. Do not include them in analytics, support logs, screenshots or public CI artifacts. A leaked URL remains usable while the grant, account, run and session remain valid. Revoke it in Studio or end its session. Revocation cannot recall previously rendered content. Private browsing and a separate origin limit access to Studio storage but cannot establish isolation against hostile tenants. Never use arbitrary untrusted preview apps on this daemon.
+
+The iOS simulator viewer is opt-in. Studio can request display of a single canonical loopback ticket URL. Its reported user agent is a feature hint only. The receiving app checks development mode, OS, Studio origin, version, shape, message size, address, expiry and replay order. The preview web view receives no Studio bridge. Disable the viewer if independent cookie storage or navigation containment cannot be guaranteed. Keep native Android previews off until the shared-cookie behavior is isolated and tested.
