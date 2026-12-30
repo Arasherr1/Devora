@@ -13,7 +13,18 @@ export function message(error: unknown) {
   return error instanceof TypeError ? t.network : error instanceof Error ? error.message : t.network
 }
 
+// Each events response is bounded. Follow longer local generations without
+// reposting the prompt or losing cancellation when the panel unmounts.
 export async function follow(path: string, signal: AbortSignal, update: (next: Task) => void) {
+  let last: Task
+  do {
+    signal.throwIfAborted()
+    last = await snapshot(path, signal, update)
+  } while (['queued', 'planning', 'executing', 'verifying'].includes(last.state))
+  return last
+}
+
+async function snapshot(path: string, signal: AbortSignal, update: (next: Task) => void) {
   const response = await request(path + '/events', { signal })
   const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = ''

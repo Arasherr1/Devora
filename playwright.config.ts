@@ -6,7 +6,10 @@ export default defineConfig({
   workers: 1,
   use: {
     baseURL: 'http://localhost:3000',
-    launchOptions: existsSync('/usr/bin/chromium') ? { executablePath: '/usr/bin/chromium' } : {},
+    launchOptions:
+      !process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync('/usr/bin/chromium')
+        ? { executablePath: '/usr/bin/chromium' }
+        : {},
     trace: 'retain-on-failure',
   },
   webServer: {

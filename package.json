@@ -8,6 +8,8 @@
   },
   "scripts": {
     "dev": "node --env-file-if-exists=.env --import tsx scripts/dev.ts",
+    "dev:ollama": "node --import tsx scripts/ollama.ts chat",
+    "dev:ollama:agent": "node --import tsx scripts/ollama.ts agent",
     "dev:api": "node --env-file-if-exists=.env --import tsx apps/api/src/main.ts",
     "db:migrate": "node --env-file-if-exists=.env --import tsx scripts/migrate.ts",
     "test": "vitest run",
@@ -21,6 +23,10 @@
     "test:load": "node --import tsx scripts/load.ts",
     "build:demo": "node scripts/build-demo.mjs",
     "demo": "pnpm build:demo && node .devora/space/start.mjs",
+    "eval:quality": "node --import tsx scripts/ollama.ts quality && pnpm eval:score",
+    "eval:score": "node --import tsx scripts/evaluation/score.ts",
+    "eval:load": "node --import tsx scripts/ollama.ts load",
+    "test:ollama": "TEST_OLLAMA_AGENT=0 playwright test --config playwright.ollama.config.ts && TEST_OLLAMA_AGENT=1 playwright test --config playwright.ollama.config.ts",
     "test:demo": "playwright test --config playwright.demo.config.ts"
   },
   "devDependencies": {
@@ -32,6 +38,7 @@
     "@eslint/js": "^10",
     "eslint": "^10",
     "prettier": "^3",
+    "quickjs-emscripten": "0.32.0",
     "tsx": "^4",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8",

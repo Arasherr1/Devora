@@ -7,6 +7,7 @@ export const limits = {
   daily: 300000,
   requests: 100,
   timeout: 15000,
+  inferenceTimeout: 105_000,
 } as const
 // Conservative, model-independent estimate. One unit per UTF-8 byte.
 export const reserve = limits.prompt + limits.input + limits.output

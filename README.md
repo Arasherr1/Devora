@@ -26,6 +26,10 @@ This development command opts into disposable accounts, a deterministic offline 
 - For a Linux PTY, Git and application servers, follow [Compute](services/compute/README.md) with a dedicated Docker daemon, Go 1.26, Make and trusted fixtures. No shell runs on the API host. A Docker container alone cannot isolate mutually hostile tenants.
 - See [mobile](apps/mobile/README.md), [GitHub App](services/github/README.md) and [Intelligence](services/intelligence/README.md) for configuration and limitations. No provider account or GPU is needed for the default workflow.
 
+### Optional local Intelligence
+
+For trusted examples with local Qwen2.5-Coder 7B, follow the [Ollama setup and limits](services/intelligence/README.md#local-qwen-development). `pnpm dev:ollama` enables Chat. `pnpm dev:ollama:agent` adds single-file proposals with manual review. `pnpm test:ollama` runs the two live browser scenarios. These commands require local weights and are separate from the offline demo and default verification.
+
 ## Verification
 
 ```sh

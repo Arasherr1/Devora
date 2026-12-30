@@ -39,8 +39,10 @@ export const copy = {
   patch: 'Review a small change',
   replace:
     'The offline mock makes one exact replacement per file. Use double quotes and match a unique passage.',
-  permission:
-    'Only the selected saved file is in scope. Review the patch before any change is written.',
+  permission: 'The local model receives your prompt and one saved file or eligible root names.',
+  readOnly: 'Local chat only. This session cannot propose edits.',
+  local: 'Review each change before applying it to the saved file.',
+  answered: 'Answered',
   privacy:
     'Requests and undo checkpoints expire after 24 hours. Keep sensitive data out of prompts.',
   mode: 'Model mode',

@@ -13,6 +13,12 @@ const schema = z.object({
   DATA_DIR: z.string().default('.devora/db'),
   ENABLE_LOCAL_AUTH: flag,
   ENABLE_MOCK_AI: flag,
+  DEVORA_OLLAMA_MODE: z.enum(['chat', 'agent']).optional(),
+  DEVORA_OLLAMA_PORT: z.coerce.number().int().min(1024).max(65535).optional(),
+  DEVORA_OLLAMA_TOKEN: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   ENABLE_PREVIEW: flag,
   ENABLE_LSP: flag,
   LOCAL_PREVIEW_PORT: z.coerce.number().int().min(1024).max(65535).default(4200),
@@ -37,6 +43,17 @@ const schema = z.object({
 })
 export function config(env: NodeJS.ProcessEnv) {
   const cfg = schema.parse(env)
+  const local = [cfg.DEVORA_OLLAMA_MODE, cfg.DEVORA_OLLAMA_PORT, cfg.DEVORA_OLLAMA_TOKEN]
+  if (
+    local.some(Boolean) &&
+    (!local.every(Boolean) ||
+      cfg.ENABLE_MOCK_AI ||
+      cfg.STUDIO_ORIGIN !== 'http://localhost:3000' ||
+      cfg.RUNTIME !== 'storage' ||
+      env.NODE_TLS_REJECT_UNAUTHORIZED === '0' ||
+      env.NODE_USE_ENV_PROXY === '1')
+  )
+    throw new Error('Expected isolated local Ollama configuration without mock or proxy')
   const origin = new URL(cfg.STUDIO_ORIGIN)
   if (
     origin.origin !== cfg.STUDIO_ORIGIN ||

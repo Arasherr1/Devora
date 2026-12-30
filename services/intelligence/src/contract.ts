@@ -37,7 +37,8 @@ export interface Task extends Summary {
 export interface Overview {
   tasks: Summary[]
   budget: { used: number; limit: number }
-  modes: { mode: Mode; available: boolean }[]
+  modes: { mode: Mode; available: boolean; agent: boolean }[]
+  model?: string
   provider: 'mock' | 'self-hosted' | 'unavailable'
 }
 export interface ContextPage {

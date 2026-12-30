@@ -77,6 +77,27 @@ test('configuration fails closed on public use, partial OAuth and compute settin
   expect(() => config({ ...env, RUNTIME: 'docker' })).toThrow()
   expect(() => config({ ...env, GITHUB_CLIENT_ID: 'id' })).toThrow()
 })
+test('only explicit, complete local Ollama settings are accepted', () => {
+  const local = {
+    DEVORA_OLLAMA_MODE: 'chat',
+    DEVORA_OLLAMA_PORT: '15443',
+    DEVORA_OLLAMA_TOKEN: 'a'.repeat(64),
+  }
+  expect(config(local).DEVORA_OLLAMA_MODE).toBe('chat')
+  expect(config({ ...local, DEVORA_OLLAMA_MODE: 'agent' }).ENABLE_MOCK_AI).toBe(false)
+  for (const invalid of [
+    { DEVORA_OLLAMA_TOKEN: undefined },
+    { DEVORA_OLLAMA_MODE: undefined },
+    { DEVORA_OLLAMA_PORT: '0' },
+    { DEVORA_OLLAMA_MODE: 'auto' },
+    { ENABLE_MOCK_AI: 'true' },
+    { STUDIO_ORIGIN: 'https://example.org' },
+    { NODE_TLS_REJECT_UNAUTHORIZED: '0' },
+    { NODE_USE_ENV_PROXY: '1' },
+    { RUNTIME: 'docker', COMPUTE_TOKEN: 'b'.repeat(32) },
+  ])
+    expect(() => config({ ...local, ...invalid })).toThrow()
+})
 test('anonymous, forged session, missing CSRF, wrong origin and revoked sessions are rejected', async () => {
   expect(
     (await core.app.inject({ url: '/api/v1/workspaces', headers: { cookie: 'devora=invalid' } }))
