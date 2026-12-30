@@ -138,7 +138,8 @@ async function main() {
       'Local inference requires 127.0.0.1 in NO_PROXY when an environment proxy is in use.',
     )
   const mode = process.argv[2]
-  if (mode !== 'chat' && mode !== 'agent') throw new Error('Expected chat or agent')
+  const evaluation = mode === 'quality' || mode === 'load'
+  if (!evaluation && mode !== 'chat' && mode !== 'agent') throw new Error('Unknown Ollama mode')
   const dir = await mkdtemp(join(tmpdir(), 'devora-ollama-'))
   const stop = new AbortController()
   const { signal } = stop
@@ -190,7 +191,8 @@ async function main() {
     const token = randomBytes(32).toString('hex')
     proxy = await gateway(dir, port, token)
     signal.throwIfAborted()
-    const core = spawn(process.execPath, ['--import', 'tsx', 'scripts/dev.ts'], {
+    const script = evaluation ? 'scripts/evaluation/' + mode + '.ts' : 'scripts/dev.ts'
+    const core = spawn(process.execPath, ['--import', 'tsx', script], {
       stdio: 'inherit',
       env: {
         ...env,
@@ -198,7 +200,8 @@ async function main() {
         DATA_DIR: process.env.DEVORA_OLLAMA_DATA_DIR ?? '.devora/ollama-db',
         ENABLE_MOCK_AI: 'false',
         ENABLE_PREVIEW: 'false',
-        DEVORA_OLLAMA_MODE: mode,
+        DEVORA_OLLAMA_MODE: evaluation ? 'agent' : mode,
+        ...(evaluation && { EVAL_DAEMON_PID: String(daemon.pid), EVAL_DAEMON_PORT: String(port) }),
         DEVORA_OLLAMA_PORT: String(proxy.port),
         DEVORA_OLLAMA_TOKEN: token,
       },

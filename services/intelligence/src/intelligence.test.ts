@@ -380,6 +380,42 @@ describe('local Ollama capabilities', () => {
       choices: [{ finish_reason: finish, message: { content: JSON.stringify(value) } }],
     })
   }
+  // Deliberately invalid responses exercise the real adapter and Core while
+  // remaining independent of the local model's sampling behavior.
+  it.each([
+    ['malformed JSON', '{'],
+    ['extra approval field', { ...proposal, approve: true }],
+    ['extra path', { ...proposal, path: 'other.ts' }],
+    ['extra command', { ...proposal, command: 'unsupported' }],
+    ['tool call', { ...proposal, tool_calls: [{}] }],
+    ['ambiguous text', { ...proposal, replace: { from: 'e', to: 'E' } }],
+    ['missing text', { ...proposal, replace: { from: 'unmatched', to: 'updated' } }],
+    ['direction override', { response: 'a\u202eb' }],
+    ['sensitive pattern', { response: 'password=example' }],
+    ['oversized response', { response: 'a'.repeat(limits.output + 1) }],
+  ] as const)('rejects %s without writing or exposing a diff', async (_name, value) => {
+    const transport = async () =>
+      typeof value === 'string'
+        ? Response.json({
+            model: qwen.id,
+            choices: [{ finish_reason: 'stop', message: { content: value } }],
+          })
+        : reply(value)
+    const server = setup(ollama('agent', 1443, 'test-only', transport))
+    try {
+      const task = await waitForTask((await submit(request, server)).id, server)
+      expect(task.state).toBe('failed')
+      expect(task.diff).toBeNull()
+      expect(
+        (await server.inject({ method: 'POST', url: base + '/' + task.id + '/approve' }))
+          .statusCode,
+      ).toBe(409)
+      expect(write).not.toHaveBeenCalled()
+    } finally {
+      await server.close()
+    }
+  })
+
   it('rejects disabled modes before reading and never permits a chat edit', async () => {
     const transport = vi.fn(async () => reply(proposal))
     const server = setup(ollama('chat', 1443, 'test-only', transport))

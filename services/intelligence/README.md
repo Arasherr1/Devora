@@ -26,6 +26,8 @@ Stop the ordinary daemon when testing on a memory-constrained host. Set `OLLAMA_
 | `pnpm dev:ollama:agent` | Private Chat plus one saved file per Agent proposal. Review the diff and choose Reject or Apply patch. Restore requires separate confirmation. |
 | `pnpm test:ollama`      | Opt-in mobile Chromium tests against both real modes sequentially. Requires free development ports and a Playwright Chromium installation.     |
 
+Use [the synthetic evaluation guide and measured results](../../docs/testing/local-qwen.md) for the separate opt-in quality and capacity runs. `pnpm eval:quality` runs the 100 tasks and the offline scorer. `pnpm eval:load` measures cold and warm bursts, including unsuccessful requests. Neither command operates on Studio workspaces. Keep raw results local.
+
 Visit `http://localhost:3000` and choose Continue locally. Save a short file with `function sum(a, b) { return a - b }`. Open Intelligence and ask which operation is used. In the Agent-enabled session ask it to fix the sum. Check the file before approval, reject or apply, then try Restore checkpoint. Output quality may vary. Only saved content is considered. Chat with no file sends up to 25 eligible root names. A read-only answer is not proof of a successful build. Retry is a new request with a new reservation and is disabled when the selected provider no longer matches the task.
 
 ### Boundaries
