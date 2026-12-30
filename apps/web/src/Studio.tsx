@@ -653,7 +653,13 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
                     />
                   ))}
                 {tool === 'preview' && (
-                  <Preview id={id} csrf={auth.csrf} storage={storage} enabled={auth.preview} />
+                  <Preview
+                    id={id}
+                    csrf={auth.csrf}
+                    storage={storage}
+                    enabled={auth.preview}
+                    previewPort={auth.previewPort}
+                  />
                 )}
               </Suspense>
             </div>

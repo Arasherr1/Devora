@@ -32,6 +32,16 @@ test('phone workflow saves, previews, suspends and resumes a persisted workspace
   await button(page, 'Preview').click()
   await button(page, 'Open preview').click()
   await expect(page.frameLocator('iframe').getByRole('heading')).toHaveText('Edited from Studio')
+  const frame = page.locator('iframe')
+  const initial = await frame.getAttribute('src')
+  await button(page, 'Refresh').click()
+  await expect(frame).not.toHaveAttribute('src', initial!)
+  await expect(page.frameLocator('iframe').getByRole('heading')).toHaveText('Edited from Studio')
+  expect((await page.request.get(initial!)).status()).toBe(404)
+  const preview = await frame.getAttribute('src')
+  await button(page, 'Close preview and revoke access').click()
+  await expect(page.locator('iframe')).toHaveCount(0)
+  expect((await page.request.get(preview!)).status()).toBe(404)
   await button(page, 'Files').click()
   await button(page, 'New file').first().click()
   await page.getByLabel('Path').fill('sample.json')
@@ -59,6 +69,11 @@ test('phone workflow saves, previews, suspends and resumes a persisted workspace
   await page.getByLabel('Workspace name').fill('mobile-project')
   await button(page, 'Delete').click()
   await expect(page.getByText('Start building')).toBeVisible()
+  await button(page, 'Account').click()
+  const usage = page.getByRole('region', { name: 'My usage' })
+  await expect(usage).toContainText('Active workspaces')
+  await expect(usage).toContainText('0 / 2')
+  await expect(usage).toContainText('AI requests today')
   expect(errors).toEqual([])
 })
 
@@ -104,4 +119,62 @@ test('desktop prevents concurrent overwrites and recovers a draft', async ({ pag
   await button(page, 'Suspend').click()
   await expect(page.getByText('suspended', { exact: true })).toBeVisible()
   await accessible(page)
+})
+
+test('web bridge keeps the preview out of the Studio frame and revokes on exit', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 810 })
+  const messages: { type: string; version: number; url: string; expires: number }[] = []
+  const grants: string[] = []
+  page.on('request', (req) => {
+    if (req.method() === 'POST' && req.url().endsWith('/preview')) grants.push(req.url())
+  })
+  await page.exposeFunction('receiveStudioMessage', (payload: string) => {
+    const parsed = JSON.parse(payload)
+    if (parsed.type === 'preview') messages.push(parsed)
+  })
+  // Simulate only the native boundary. Use real Core sessions, grants and storage.
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'ReactNativeWebView', {
+      value: { postMessage: Reflect.get(window, 'receiveStudioMessage') },
+    })
+  })
+  await page.goto('/')
+  await button(page, 'Continue locally').click()
+  await button(page, 'New workspace').click()
+  await page.getByLabel('Workspace name').fill('bridge-project')
+  await button(page, 'Create workspace').click()
+  await expect(page.locator('.doc:not([hidden]) .cm-content')).toContainText('Hello, Devora.')
+  await button(page, 'Preview').click()
+  const unavailable = page.getByText(/The separate preview viewer is unavailable/)
+  await expect(unavailable).toBeVisible()
+  await expect(button(page, 'Open preview')).toHaveCount(0)
+  expect(grants).toHaveLength(0)
+  await button(page, 'Editor').click()
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'userAgent', { value: 'AppleWebKit DevoraLocalPreview/1' })
+  })
+  await button(page, 'Preview').click()
+  const session = await (await page.request.get('/api/v1/session')).json()
+  if (session.previewPort !== 4200) {
+    await expect(unavailable).toBeVisible()
+    expect(grants).toHaveLength(0)
+    return
+  }
+  await button(page, 'Open preview').click()
+  await expect.poll(() => messages.length).toBe(1)
+  await expect(page.locator('iframe')).toHaveCount(0)
+  expect(Object.keys(messages[0]).sort()).toEqual(['expires', 'type', 'url', 'version'])
+  expect(messages[0].version).toBe(1)
+  expect(messages[0].expires).toBeGreaterThan(Date.now())
+  expect(grants).toHaveLength(1)
+  const url = messages[0].url
+  expect((await page.request.get(url)).status()).toBe(200)
+  const revoked = page.waitForResponse(
+    (response) => response.request().method() === 'DELETE' && response.url().includes('/preview/'),
+  )
+  await button(page, 'Editor').click()
+  expect((await revoked).status()).toBe(204)
+  expect((await page.request.get(url)).status()).toBe(404)
 })

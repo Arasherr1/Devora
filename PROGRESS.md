@@ -47,3 +47,21 @@ The authenticated API exercise passed cross-account and origin denials, language
 ### Integrated checks at 8693232
 
 Sequential Vitest passed 38 tests across 7 files. Chromium passed 6 storage-backed workflows in one run, including mobile conflict review, deleted-file recovery, inert Markdown, two-file agent decisions, static preview and desktop draft recovery. The initial parallel run exceeded the Intelligence database setup timeout on a busy two-core host. Limited concurrent Vitest workers to one and kept all assertions and checks. Adding CI coverage for the signed backup drill, demo request isolation and full trusted-node workflow. The canonical Docker image and the new CI steps still need remote validation.
+
+## Continuation from 442cecc · dev/preview-lifecycle
+
+GitHub reported [PR 5](https://github.com/Arasherr1/Devora/pull/5) merged at the intermediate ae1c4d8 head. Its failing context pagination check was addressed in the follow-up. [PR 6](https://github.com/Arasherr1/Devora/pull/6) included recovery, context approval, LSP and CI changes through c8948b5. [Verify 52606739490](https://github.com/Arasherr1/Devora/actions/runs/52606739490) passed, including the checked-in Docker image and authenticated Studio workflow. GitHub subsequently reported the merge at 442cecc. Verified the matching tree b308683 before branching again. No merge, main push, deployment or publication performed by this development session.
+
+### Phases 4, 6 and 10 · revocable preview access
+
+Core issues an opaque ten-minute capability and a separate revocation ID. Added versioned request and response schemas, per-session and process bounds, idempotent owner-session revocation, audit events, in-flight proxy cancellation and WebSocket termination. The viewer verifies the configured local origin, rejects unexpected paths and closes grants on replacement or exit. Studio can request a separate opt-in viewer on an iOS simulator. Other native configurations fail closed. Android WebView's incognito path can clear shared cookies. There is no approved Android preview store yet.
+
+Real PostgreSQL 17 passed migration replay, all six Core tests and preview contract assertions including cross-owner, invalid CSRF, invalid port, revocation and burst limits. The trusted local slim Docker integration received a WebSocket frame from a running workspace, revoked the grant, observed disconnection and confirmed HTTP denial. A fresh URL worked before suspension and failed afterwards. The exercise also covered a real PTY, Git, language diagnostics, offline review and persistence. Browser automation with a non-default preview port passed the trusted Docker workflow and confirmed the resumed file came from the backend.
+
+### Phases 11–13 · verification
+
+Updated [capacity measurements](docs/testing/capacity.md) for the 442cecc in-process experiment and recorded [release gates](docs/release/readiness.md). The browser demo now builds with an offline launcher. No example data is uploaded. Expo exported Android and iOS bundles locally. No native application was signed, installed or distributed. A browser bridge exercise uses a simulated receiver and real session and grant endpoints. It cannot prove WKWebView isolation.
+
+Local gates passed on dev/preview-lifecycle before submission. Formatting, ESLint, strict types, the web build and all 45 Vitest tests across eight files passed. Chromium passed all seven storage-backed workflows. After ordering revocation before refresh, all three Studio workflows passed again with the listener on port 4319. The standalone browser test passed, including blocked APIs, WebSockets and runtime-only tools. A fresh ZIP extraction ran independently with Node 24 at 390 × 844 and 1366 × 870, saved an edit through reload and contacted only its loopback server. Inspected dark mobile and light desktop editor captures.
+
+Next verify the private development PR against the canonical Docker image in CI. Record its exact head and run in the PR. Continue with per-device authorization, isolated mobile preview testing, repository permission removal and the release gates above. Public multi-tenant use remains blocked. No GPU or paid infrastructure is required for these local checks.

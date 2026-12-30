@@ -19,4 +19,8 @@ export const en = {
   warning: 'Save your work before leaving. Interrupted sessions may lose unsaved edits.',
   exit: 'Leave',
   dismiss: 'Dismiss',
+  preview: 'Local preview',
+  closePreview: 'Back to Studio',
+  openingPreview: 'Opening local preview',
+  previewError: 'The preview is unavailable. Close this viewer and open a new preview from Studio.',
 }

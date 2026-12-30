@@ -20,7 +20,7 @@
     "test:compute": "node --env-file-if-exists=.env --import tsx scripts/verify-compute.ts",
     "test:load": "node --import tsx scripts/load.ts",
     "build:demo": "node scripts/build-demo.mjs",
-    "demo": "pnpm build:demo && node scripts/serve-demo.mjs",
+    "demo": "pnpm build:demo && node .devora/space/start.mjs",
     "test:demo": "playwright test --config playwright.demo.config.ts"
   },
   "devDependencies": {

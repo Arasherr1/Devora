@@ -5,6 +5,7 @@ export type Session = {
   lsp?: boolean
   githubApp?: boolean
   preview: boolean
+  previewPort?: number
   local: boolean
   github: boolean
   runtime: 'docker' | 'storage'

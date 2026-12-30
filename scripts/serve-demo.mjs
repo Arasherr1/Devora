@@ -1,4 +1,5 @@
 import process from 'node:process'
+import { URL } from 'node:url'
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
@@ -23,7 +24,7 @@ createServer(async (req, res) => {
   )
     return res.writeHead(404).end()
   try {
-    const data = await readFile('.devora/space/' + file)
+    const data = await readFile(new URL('./' + file, import.meta.url))
     res.writeHead(200, {
       'Content-Type': type,
       'Cache-Control': 'no-store',

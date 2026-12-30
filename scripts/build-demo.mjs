@@ -17,3 +17,5 @@ execFileSync(
   { stdio: 'inherit' },
 )
 copyFileSync('infrastructure/space/README.md', '.devora/space/README.md')
+copyFileSync('scripts/serve-demo.mjs', '.devora/space/start.mjs')
+copyFileSync('infrastructure/space/START-HERE.txt', '.devora/space/START-HERE.txt')

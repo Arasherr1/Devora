@@ -50,6 +50,7 @@ export function auth(
     github,
     runtime: cfg.RUNTIME,
     preview: cfg.ENABLE_PREVIEW,
+    previewPort: cfg.ENABLE_PREVIEW ? cfg.LOCAL_PREVIEW_PORT : undefined,
     lsp: cfg.ENABLE_LSP && cfg.RUNTIME === 'docker',
   }
   const csrf = (req: FastifyRequest) => digest('csrf:' + req.cookies[key])

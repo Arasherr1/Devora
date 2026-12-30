@@ -1,0 +1,15 @@
+Devora Studio | Private local browser demonstration
+
+With Node.js 24 installed, open a terminal in this extracted folder.
+Run node start.mjs and visit http://127.0.0.1:7860 in your browser.
+Press Ctrl+C in the terminal to stop the server.
+No npm install, login service or internet connection is needed.
+
+Open sample projects and choose Orbit Notes to edit a page. Save the file
+and reload the browser. Try project search and switch to Color Tools.
+Sign out to clear the sample projects in this browser profile and drafts
+in this tab. Use a separate browser profile if others use your computer.
+Keep this folder private. Do not enter secrets or personal data.
+
+This demo simulates workspace status and uses browser storage. Git, shell,
+server preview and Intelligence require the full repository and its backend.
