@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode, type ButtonHTMLAttributes } from 'react'
+import { useLayoutEffect, useRef, type ReactNode, type ButtonHTMLAttributes } from 'react'
 import {
   X,
   LoaderCircle,
@@ -64,8 +64,9 @@ export function Dialog({
   children: ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const d = ref.current!
+    // Close before React detaches the dialog so the browser can restore focus.
     d.showModal()
     return () => d.close()
   }, [])

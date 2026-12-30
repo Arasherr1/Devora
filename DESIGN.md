@@ -54,3 +54,9 @@ A saved revision, an editor buffer and an in-flight request are distinct. Preser
 The typing surface loads language support only for the active supported document. TypeScript responses use UTF-16 positions and are scoped to one open revision. Completions insert identifier text only. Keep syntax highlighting available when the server is disabled. Language service failures must remain visible without blocking ordinary saving.
 
 Offline Intelligence shows the fixture label, selected files and individual review states. A rejected patch has no effect on other files. Checkpoint restoration and removal require separate decisions. Browser demo mode explicitly disables the server tools.
+
+### Editor keyboard access
+
+The workspace switcher's accessible name begins with the visible workspace name. Enter opens its dialog. Escape dismisses the dialog and restores focus to the invoking control when it still exists. Keep the editable CodeMirror textbox in the natural tab order, with its path as the accessible name and localizable keyboard guidance. Avoid a redundant stop on the scrolling wrapper. A visible focus outline surrounds the editor.
+
+Tab indents within the editor. To leave, dismiss any open completion or search panel first. Press Escape and then Tab within two seconds to focus the next control. Use Escape and Shift+Tab for the preceding control. The coding keyboard's Esc key also allows a following external Tab to leave the editor. Test both narrow portrait and landscape layouts using a file long enough to scroll, with reduced motion enabled. Verify that the first and last lines can be brought into view without touch.

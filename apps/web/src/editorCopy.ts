@@ -1,5 +1,6 @@
 // Editor-specific strings. Keep locale selection aligned with the main Studio catalog.
 export const editorCopy = {
+  tabHelp: 'Tab indents code. Press Escape, then Tab or Shift+Tab to move out of the editor.',
   conflict: 'File changed elsewhere.',
   review: 'Review changes',
   workspace: 'Workspace',
