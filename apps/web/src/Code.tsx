@@ -61,7 +61,8 @@ const colors = EditorView.theme({
     color: 'var(--text)',
     fontSize: 'var(--code-size)',
   },
-  '&.cm-focused': { outline: 'none' },
+  '&.cm-focused': { outline: 'var(--focus)', outlineOffset: '-2px' },
+  '.cm-content:focus-visible': { outline: 'none' },
   '.cm-content': { padding: '10px 0', caretColor: 'var(--accent)' },
   '.cm-line': { paddingInline: '8px' },
   '.cm-scroller': { fontFamily: 'var(--mono)', lineHeight: '1.7', overflow: 'auto' },
@@ -193,6 +194,8 @@ export default function Code({
         prefs.of(preferences(config)),
         EditorView.contentAttributes.of({
           'aria-label': file.path,
+          'aria-description': labels.tabHelp,
+          tabindex: '0',
           autocorrect: 'off',
           autocapitalize: 'off',
           spellcheck: 'false',
@@ -310,7 +313,7 @@ export default function Code({
         return
       }
       if (key === 'Escape') {
-        closeSearchPanel(v)
+        if (!closeSearchPanel(v)) v.setTabFocusMode(2000)
         return
       }
       if (key === 'ArrowLeft') {

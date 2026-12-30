@@ -42,7 +42,7 @@ if (process.env.DEVORA_E2E_DOCKER === '1') {
         "import {createServer} from 'node:http'\ncreateServer((req,res)=>res.end('Hello from the PTY')).listen(3000,'127.0.0.1')\n",
       )
       await button('Save file').click()
-      await expect(button('Save file')).toBeDisabled()
+      await expect(button('Saved')).toBeDisabled()
       await button('Terminal').click()
       await expect(page.getByText('Connected', { exact: true })).toBeVisible()
       await page.locator('.xterm-helper-textarea').focus()

@@ -389,7 +389,9 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
             </button>
             <button
               className="workspace-switch"
-              aria-label={t.workspaceSwitch}
+              aria-label={workspace.name + ' · ' + t.workspaceSwitch}
+              aria-haspopup="dialog"
+              aria-expanded={switcher}
               onClick={() => setSwitcher(true)}
             >
               <span className="truncate">{workspace.name}</span>
@@ -406,7 +408,7 @@ export default function Studio({ workspace, spaces, auth, back, open, agent }: P
             className="save"
             disabled={!dirty(current) || saving || current.conflict}
             onClick={save}
-            aria-label={t.saveFile}
+            aria-label={saving ? t.saving : dirty(current) ? t.saveFile : t.saved}
           >
             {dirty(current) ? <Save /> : <Check />}
             <span>{saving ? t.saving : dirty(current) ? t.save : t.saved}</span>
