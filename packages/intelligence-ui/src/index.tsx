@@ -25,7 +25,7 @@ function Reply({ task }: { task: Task }) {
       </p>
       <div className="di-meta">
         <strong className={task.state === 'failed' ? 'di-error' : 'di-highlight'}>
-          {t.state[task.state]}
+          {task.state === 'completed' && !task.diff ? t.answered : t.state[task.state]}
         </strong>
         <span dir="ltr">
           {task.model} · {task.file ?? t.root}
@@ -76,7 +76,8 @@ export function Intelligence(props: Props) {
 function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
   const base = '/api/v1/workspaces/' + encodeURIComponent(workspaceId) + '/intelligence'
   const [overview, setOverview] = useState<Overview>()
-  const [mode, setMode] = useState<Mode>('auto')
+  const [selectedMode, setMode] = useState<Mode>('auto')
+  const mode = overview?.provider === 'self-hosted' ? 'private' : selectedMode
   const [intent, setIntent] = useState<Intent>('chat')
   const [prompt, setPrompt] = useState('')
   const [task, setTask] = useState<Task>()
@@ -219,7 +220,12 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
     })
   }
   const mock = overview?.provider === 'mock'
-  const enabled = overview?.modes.find((m) => m.mode === mode)?.available
+  const current = overview?.modes.find((m) => m.mode === mode)
+  const enabled = intent === 'agent' ? current?.agent : current?.available
+  const previousMode = overview?.modes.find((m) => m.mode === task?.mode)
+  const sameProvider = task && task.model === overview?.model
+  const retryAllowed =
+    sameProvider && (task.intent === 'agent' ? previousMode?.agent : previousMode?.available)
   const waiting = task?.state === 'awaiting_approval'
   const agent = intent === 'agent'
   const sample = agent ? t.example : selected.length ? t.summary : t.overview
@@ -246,7 +252,9 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
         </div>
         {overview && (
           <div className="di-meta">
-            <span className="di-badge">{t.providers[overview.provider]}</span>
+            <span className="di-badge">
+              {mock || !overview.model ? t.providers[overview.provider] : overview.model}
+            </span>
             <span title={t.unitHelp}>
               {t.units} · {overview.budget.used.toLocaleString()} /{' '}
               {overview.budget.limit.toLocaleString()}
@@ -331,7 +339,7 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
                     </button>
                     <button
                       className="di-primary"
-                      disabled={busy || !task.diff}
+                      disabled={busy || !task.diff || !sameProvider || !previousMode?.agent}
                       onClick={() => action('approve')}
                     >
                       {t.approve}
@@ -344,6 +352,8 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
                   </button>
                 )}
                 {task.canRestore &&
+                  sameProvider &&
+                  previousMode?.agent &&
                   confirm !== 'forget' &&
                   (confirm === 'restore' ? (
                     <>
@@ -378,21 +388,23 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
                       {t.forget}
                     </button>
                   ))}
-                {!confirm && (task.state === 'failed' || task.state === 'cancelled') && (
-                  <button
-                    disabled={busy}
-                    onClick={() =>
-                      void send({
-                        intent: task.intent,
-                        prompt: task.prompt,
-                        file: task.file,
-                        mode: task.mode,
-                      })
-                    }
-                  >
-                    {t.retry}
-                  </button>
-                )}
+                {!confirm &&
+                  retryAllowed &&
+                  (task.state === 'failed' || task.state === 'cancelled') && (
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        void send({
+                          intent: task.intent,
+                          prompt: task.prompt,
+                          file: task.file,
+                          mode: task.mode,
+                        })
+                      }
+                    >
+                      {t.retry}
+                    </button>
+                  )}
                 {!confirm && !streaming && !waiting && (
                   <button disabled={busy} onClick={() => open('')}>
                     {t.newTask}
@@ -413,6 +425,7 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
                       <button
                         type="button"
                         key={v}
+                        disabled={v === 'agent' && !current?.agent}
                         aria-pressed={intent === v}
                         onClick={() => setIntent(v)}
                       >
@@ -473,6 +486,9 @@ function Panel({ workspaceId, filePath, csrf, onFileChanged }: Props) {
                   </button>
                 </div>
                 {selected.length > 1 && <small>{t.batchHint}</small>}
+                {overview.provider === 'self-hosted' && (
+                  <small>{current?.agent ? t.local : t.readOnly}</small>
+                )}
                 <small>{t.privacy}</small>
               </form>
             )}

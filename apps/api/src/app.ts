@@ -6,7 +6,7 @@ import limiter from '@fastify/rate-limit'
 import ws from '@fastify/websocket'
 import swagger from '@fastify/swagger'
 import { z } from 'zod'
-import { registerIntelligence } from '@devora/intelligence'
+import { registerIntelligence, ollama } from '@devora/intelligence'
 import { auth, audit, active } from './auth.ts'
 import { cloud } from './cloud.ts'
 import { Fault, type Config } from './config.ts'
@@ -224,6 +224,9 @@ export async function build(cfg: Config, db: Database) {
   registerIntelligence(app, {
     db,
     enableMock: cfg.ENABLE_MOCK_AI,
+    providers: cfg.DEVORA_OLLAMA_MODE
+      ? [ollama(cfg.DEVORA_OLLAMA_MODE, cfg.DEVORA_OLLAMA_PORT!, cfg.DEVORA_OLLAMA_TOKEN!)]
+      : undefined,
     read: rt.read,
     write: rt.write,
     list: rt.list,

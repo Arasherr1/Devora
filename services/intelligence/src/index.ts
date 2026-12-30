@@ -15,7 +15,7 @@ import {
   reserve,
   safePath,
 } from './policy.ts'
-export { selfHosted, type Provider } from './providers.ts'
+export { selfHosted, ollama, type Provider } from './providers.ts'
 
 interface Dependencies extends ContextReader {
   db: Database
@@ -156,10 +156,12 @@ export function registerIntelligence(app: FastifyInstance, deps: Dependencies) {
     const user = await deps.authorize(req, id)
     const response: Overview = {
       ...(await store(deps.db, user, id).list()),
+      model: providers.length === 1 ? providers[0].model.id : undefined,
       provider: providers[0]?.model.location ?? 'unavailable',
       modes: (['auto', 'fast', 'pro', 'private', 'byok'] as const).map((mode) => ({
         mode,
         available: !!select(providers, mode, 'chat', ''),
+        agent: !!select(providers, mode, 'agent', ''),
       })),
     }
     return reply.header('cache-control', 'no-store').send(response)
@@ -227,7 +229,10 @@ export function registerIntelligence(app: FastifyInstance, deps: Dependencies) {
     const taskId = task.id
     const controller = new AbortController()
     controllers.set(taskId, controller)
-    const timeout = setTimeout(() => controller.abort(), limits.timeout).unref()
+    // Keep the planning deadline below the two-minute abandoned worker sweep.
+    const deadline =
+      provider.model.location === 'self-hosted' ? limits.inferenceTimeout : limits.timeout
+    const timeout = setTimeout(() => controller.abort(), deadline).unref()
     controller.signal.addEventListener(
       'abort',
       () => {
@@ -315,7 +320,16 @@ export function registerIntelligence(app: FastifyInstance, deps: Dependencies) {
     const { id, task, action } = params.data
     const user = await deps.authorize(req, id)
     const tasks = store(deps.db, user, id)
-    if (!(await tasks.get(task))) return reply.code(404).send({ error: 'Task unavailable' })
+    const existing = await tasks.get(task)
+    if (!existing) return reply.code(404).send({ error: 'Task unavailable' })
+    if (
+      action !== 'cancel' &&
+      !providers.some(
+        ({ model }) =>
+          model.available && model.id === existing.model && model.capabilities.includes('agent'),
+      )
+    )
+      return reply.code(409).send({ error: 'This model is no longer enabled for edits.' })
     try {
       if (action === 'cancel') {
         if (!(await tasks.cancel(task)))

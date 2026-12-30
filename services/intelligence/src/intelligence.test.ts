@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { registerIntelligence, selfHosted, type Provider } from './index.ts'
 import type { Task } from './contract.ts'
 import { limits, checkProposal } from './policy.ts'
+import { ollama, qwen } from './providers.ts'
 import { sweep } from './store.ts'
 
 const workspace = randomUUID(),
@@ -366,5 +367,115 @@ describe('model boundaries', () => {
       expect.objectContaining({ redirect: 'error' }),
     )
     expect(() => selfHosted(model, 'http://inference.invalid', 'test-only', transport)).toThrow()
+  })
+})
+
+describe('local Ollama capabilities', () => {
+  const request = { ...edit, mode: 'private' }
+  const text = { ...chat, mode: 'private' }
+  const proposal = { response: 'Replace greeting.', replace: { from: 'Hello', to: 'Greetings' } }
+  function reply(value: unknown, finish = 'stop', id: string = qwen.id) {
+    return Response.json({
+      model: id,
+      choices: [{ finish_reason: finish, message: { content: JSON.stringify(value) } }],
+    })
+  }
+  it('rejects disabled modes before reading and never permits a chat edit', async () => {
+    const transport = vi.fn(async () => reply(proposal))
+    const server = setup(ollama('chat', 1443, 'test-only', transport))
+    try {
+      const overview = (await server.inject({ url: base })).json()
+      expect(overview.model).toBe(qwen.id)
+      expect(overview.modes.filter((m: { available: boolean }) => m.available)).toEqual([
+        { mode: 'private', available: true, agent: false },
+      ])
+      for (const payload of [
+        request,
+        chat,
+        { ...text, mode: 'auto' },
+        { ...text, offlineOnly: true },
+      ]) {
+        expect((await server.inject({ method: 'POST', url: base, payload })).statusCode).toBe(503)
+      }
+      expect(read).not.toHaveBeenCalled()
+      expect(transport).not.toHaveBeenCalled()
+      const result = await waitForTask((await submit(text, server)).id, server)
+      expect(result.state).toBe('failed')
+      expect(result.diff).toBeNull()
+      expect(write).not.toHaveBeenCalled()
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('keeps a real-provider proposal immutable until approval and gates old tasks in Chat mode', async () => {
+    const transport = vi.fn(async (_url: Parameters<typeof fetch>[0], _init?: RequestInit) =>
+      reply(proposal),
+    )
+    const editServer = setup(ollama('agent', 1443, 'test-only', transport))
+    const chatServer = setup(ollama('chat', 1443, 'test-only', transport))
+    try {
+      const pending = await waitForTask((await submit(request, editServer)).id, editServer)
+      expect(pending.state).toBe('awaiting_approval')
+      expect(write).not.toHaveBeenCalled()
+      const [url, opts] = transport.mock.calls[0]
+      expect(String(url)).toBe('https://127.0.0.1:1443/v1/chat/completions')
+      expect(opts?.redirect).toBe('error')
+      const body = JSON.parse(String(opts?.body))
+      expect(body).toMatchObject({
+        model: qwen.id,
+        stream: false,
+        max_tokens: 768,
+        response_format: { type: 'json_schema' },
+      })
+      expect(body.response_format.json_schema.schema.additionalProperties).toBe(false)
+      expect(JSON.parse(body.messages[1].content)).toEqual({ ...request, source: original })
+      expect(opts?.body).not.toContain('test-only')
+      const perform = (server: FastifyInstance, action: string) =>
+        server.inject({ method: 'POST', url: base + '/' + pending.id + '/' + action })
+      expect((await perform(chatServer, 'approve')).statusCode).toBe(409)
+      expect((await perform(app, 'approve')).statusCode).toBe(409)
+      expect(write).not.toHaveBeenCalled()
+      expect((await perform(editServer, 'approve')).json<Task>().state).toBe('completed')
+      expect(snapshot.content).toBe(original.replace('Hello', 'Greetings'))
+      expect((await perform(chatServer, 'restore')).statusCode).toBe(409)
+      expect((await perform(editServer, 'restore')).json<Task>().state).toBe('restored')
+      expect(snapshot.content).toBe(original)
+      expect(transport).toHaveBeenCalledTimes(1)
+    } finally {
+      await editServer.close()
+      await chatServer.close()
+    }
+  })
+  it('fails closed on incomplete, oversized, tool-bearing, malformed and wrong-model responses', async () => {
+    const signal = new AbortController().signal
+    const attempt = (r: Response) =>
+      ollama('agent', 1443, 'test-only', async () => r).complete(
+        { ...chat, mode: 'private' },
+        signal,
+      )
+    for (const r of [
+      reply(proposal, 'length'),
+      reply(proposal, 'stop', 'another-model'),
+      new Response('invalid'),
+      new Response('x'.repeat(32769)),
+      Response.json({
+        model: qwen.id,
+        choices: [
+          { finish_reason: 'stop', message: { content: '{"response":"Yes"}', tool_calls: [{}] } },
+        ],
+      }),
+      Response.json({
+        model: qwen.id,
+        choices: [{ finish_reason: 'stop', message: { content: 'not JSON' } }],
+      }),
+    ])
+      await expect(attempt(r)).rejects.toThrow()
+    const transport = vi.fn(async () => reply(proposal))
+    const client = ollama('agent', 1443, 'test-only', transport)
+    await expect(
+      client.complete({ ...chat, mode: 'private', source: '"'.repeat(10000) }, signal),
+    ).rejects.toThrow(/smaller file/)
+    expect(transport).not.toHaveBeenCalled()
   })
 })

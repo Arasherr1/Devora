@@ -8,7 +8,10 @@ export default defineConfig({
   workers: 1,
   use: {
     baseURL: url,
-    launchOptions: existsSync('/usr/bin/chromium') ? { executablePath: '/usr/bin/chromium' } : {},
+    launchOptions:
+      !process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync('/usr/bin/chromium')
+        ? { executablePath: '/usr/bin/chromium' }
+        : {},
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
